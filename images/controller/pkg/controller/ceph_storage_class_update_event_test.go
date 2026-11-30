@@ -91,6 +91,13 @@ func TestShouldEnqueueCephStorageClassUpdate(t *testing.T) {
 			enqueue: true,
 		},
 		{
+			name: "the generation changed while the decoded spec did not",
+			mutate: func(sc *storagev1alpha1.CephStorageClass) {
+				sc.Generation = 2
+			},
+			enqueue: true,
+		},
+		{
 			name: "the class is being deleted",
 			mutate: func(sc *storagev1alpha1.CephStorageClass) {
 				now := metav1.Now()

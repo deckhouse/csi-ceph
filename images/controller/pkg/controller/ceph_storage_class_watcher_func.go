@@ -101,7 +101,8 @@ func shouldEnqueueCephStorageClassUpdate(oldCephSC, newCephSC *storagev1alpha1.C
 		return true
 	}
 
-	return !cmp.Equal(oldCephSC.Spec, newCephSC.Spec) ||
+	return oldCephSC.Generation != newCephSC.Generation ||
+		!cmp.Equal(oldCephSC.Spec, newCephSC.Spec) ||
 		!cmp.Equal(oldCephSC.Labels, newCephSC.Labels) ||
 		!cmp.Equal(oldCephSC.Annotations, newCephSC.Annotations)
 }

@@ -183,8 +183,8 @@ func RunCephClusterConnectionWatcherController(
 			log.Trace(fmt.Sprintf("oldCephClusterConnection: %+v", oldCephClusterConnection))
 			log.Trace(fmt.Sprintf("newCephClusterConnection: %+v", newCephClusterConnection))
 
-			if reflect.DeepEqual(oldCephClusterConnection.Spec, newCephClusterConnection.Spec) && newCephClusterConnection.DeletionTimestamp == nil {
-				log.Info(fmt.Sprintf("an update event for the CephClusterConnection %s has no Spec field updates. It will not be reconciled", newCephClusterConnection.Name))
+			if !shouldReconcileCephClusterConnectionUpdate(oldCephClusterConnection, newCephClusterConnection) {
+				log.Info(fmt.Sprintf("an update event for the CephClusterConnection %s has no Spec field or generation updates. It will not be reconciled", newCephClusterConnection.Name))
 				return
 			}
 
@@ -220,6 +220,12 @@ func RunCephClusterConnectionWatcherController(
 	}
 
 	return c, nil
+}
+
+func shouldReconcileCephClusterConnectionUpdate(oldConn, newConn *v1alpha1.CephClusterConnection) bool {
+	return newConn.DeletionTimestamp != nil ||
+		oldConn.Generation != newConn.Generation ||
+		!reflect.DeepEqual(oldConn.Spec, newConn.Spec)
 }
 
 func persistentVolumeConnectionHandler(controllerNamespace string) handler.TypedEventHandler[*corev1.PersistentVolume, reconcile.Request] {

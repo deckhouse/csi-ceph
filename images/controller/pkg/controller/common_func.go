@@ -25,41 +25,27 @@ import (
 )
 
 func removeFinalizerIfExists(ctx context.Context, cl client.Client, obj metav1.Object, finalizerName string) error {
-	removed := false
-	finalizers := obj.GetFinalizers()
-	for i, f := range finalizers {
-		if f == finalizerName {
-			finalizers = append(finalizers[:i], finalizers[i+1:]...)
-			removed = true
-			break
-		}
+	if !slices.Contains(obj.GetFinalizers(), finalizerName) {
+		return nil
 	}
 
-	if removed {
-		obj.SetFinalizers(finalizers)
-		err := cl.Update(ctx, obj.(client.Object))
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return patchFinalizers(ctx, cl, obj.(client.Object), slices.DeleteFunc(slices.Clone(obj.GetFinalizers()), func(f string) bool {
+		return f == finalizerName
+	}))
 }
 
 func addFinalizerIfNotExists(ctx context.Context, cl client.Client, obj metav1.Object, finalizerName string) (bool, error) {
-	added := false
-	finalizers := obj.GetFinalizers()
-	if !slices.Contains(finalizers, finalizerName) {
-		finalizers = append(finalizers, finalizerName)
-		added = true
-	}
-
-	if added {
-		obj.SetFinalizers(finalizers)
-		err := cl.Update(ctx, obj.(client.Object))
+	if !slices.Contains(obj.GetFinalizers(), finalizerName) {
+		err := patchFinalizers(ctx, cl, obj.(client.Object), append(slices.Clone(obj.GetFinalizers()), finalizerName))
 		if err != nil {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+func patchFinalizers(ctx context.Context, cl client.Client, obj client.Object, finalizers []string) error {
+	base := obj.DeepCopyObject().(client.Object)
+	obj.SetFinalizers(finalizers)
+	return cl.Patch(ctx, obj, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
