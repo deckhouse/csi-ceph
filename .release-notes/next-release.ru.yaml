@@ -7,6 +7,7 @@ highlights: []
 # Необязательные разделы — пустые не оставлять, а удалять.
 # new_features: []
 # improvements: []
+# fixes: []
 # security: []
 # breaking: []
 # upgrade_notes: []
@@ -18,6 +19,3 @@ highlights: []
 #     to: "1.1"
 #     changelog_url: "https://..."
 #     notes: "..."
-
-fixes:
-  - "Контроллер добавляет и снимает свои финализаторы у `CephClusterConnection` и `CephStorageClass`, не записывая заново их спецификацию. У класса RBD с пустым разделом `cephFS` и у класса CephFS с разделом `rbd` без `pool` в спецификации больше не появляется `fsName: \"\"` или `pool: \"\"`, и поколение (`metadata.generation`) класса из-за этого не растёт. Кроме того, контроллер обрабатывает `CephClusterConnection` и `CephStorageClass`, у которых выросло поколение, даже если разобранная спецификация не изменилась. Раньше такое изменение подключения пропускалось, и его классы оставались в `Ready=False` с причиной `WaitingForDependency` и сообщением `CephClusterConnection \"<имя>\" has not been reconciled since its last change`, пока подключение не обрабатывалось по другой причине, например после рестарта контроллера."

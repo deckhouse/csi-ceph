@@ -1,0 +1,9 @@
+date: "2026-12-01"
+
+summary: "Контроллер больше не записывает заново спецификацию `CephClusterConnection` и `CephStorageClass`, когда меняет их финализаторы, и обрабатывает подключение, у которого выросло поколение при неизменной спецификации."
+
+highlights:
+  - "`CephStorageClass` больше не остаётся в `Ready=False` с причиной `WaitingForDependency` после такой правки его `CephClusterConnection`, которая повышает поколение (`metadata.generation`), но не меняет значений, которые читает контроллер."
+
+fixes:
+  - "Контроллер добавляет и снимает свои финализаторы у `CephClusterConnection` и `CephStorageClass`, не записывая заново их спецификацию. У класса RBD с пустым разделом `cephFS` и у класса CephFS с разделом `rbd` без `pool` в спецификации больше не появляется `fsName: \"\"` или `pool: \"\"`, и поколение (`metadata.generation`) класса из-за этого не растёт. Кроме того, контроллер обрабатывает `CephClusterConnection` и `CephStorageClass`, у которых выросло поколение, даже если разобранная спецификация не изменилась. Раньше такое изменение подключения пропускалось, и его классы оставались в `Ready=False` с причиной `WaitingForDependency` и сообщением `CephClusterConnection \"<имя>\" has not been reconciled since its last change`, пока подключение не обрабатывалось по другой причине, например после рестарта контроллера."

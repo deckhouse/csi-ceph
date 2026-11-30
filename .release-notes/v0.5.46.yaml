@@ -1,0 +1,9 @@
+date: "2026-12-01"
+
+summary: "The controller no longer writes the spec of a `CephClusterConnection` or a `CephStorageClass` back when it changes their finalizers, and reconciles a connection whose generation changed while its spec stayed the same."
+
+highlights:
+  - "A `CephStorageClass` no longer stays at `Ready=False` with the reason `WaitingForDependency` after an edit of its `CephClusterConnection` that raises `metadata.generation` without changing the values the controller reads."
+
+fixes:
+  - "The controller adds and removes its finalizers on a `CephClusterConnection` and a `CephStorageClass` without writing their spec back. An RBD class with an empty `cephFS` section, or a CephFS class with an `rbd` section and no `pool`, no longer gets `fsName: \"\"` or `pool: \"\"` written into its spec and its `metadata.generation` raised. The controller also reconciles a `CephClusterConnection` or a `CephStorageClass` whose generation changed while the decoded spec stayed the same. Before, such a change of a connection was skipped, and its classes stayed at `Ready=False` with the reason `WaitingForDependency` and the message `CephClusterConnection \"<name>\" has not been reconciled since its last change` until something else, such as a restart of the controller, brought the connection back."
