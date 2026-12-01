@@ -158,9 +158,6 @@
   name: host-sys
 - mountPath: /sys/fs/cgroup
   name: host-sys-fs-cgroup
-- mountPath: /etc/selinux
-  name: etc-selinux
-  readOnly: true
 - mountPath: /lib/modules
   name: lib-modules
   readOnly: true
@@ -187,9 +184,6 @@
 - name: host-sys-fs-cgroup
   hostPath:
     path: /sys/fs/cgroup
-- name: etc-selinux
-  hostPath:
-    path: /etc/selinux
 - name: host-mount
   hostPath:
     path: /run/mount

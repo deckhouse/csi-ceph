@@ -4,7 +4,6 @@ dirs:
   - /dev
   - /etc/ceph
   - /etc/ceph-csi-config
-  - /etc/selinux
   - /lib/modules
   - /run/mount
   - /tmp

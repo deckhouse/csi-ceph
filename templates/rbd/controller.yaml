@@ -226,9 +226,6 @@ memory: 50Mi
   name: host-sys
 - mountPath: /sys/fs/cgroup
   name: host-sys-fs-cgroup
-- mountPath: /etc/selinux
-  name: etc-selinux
-  readOnly: true
 - mountPath: /lib/modules
   name: lib-modules
   readOnly: true
@@ -258,9 +255,6 @@ memory: 50Mi
 - name: host-sys-fs-cgroup
   hostPath:
     path: /sys/fs/cgroup
-- name: etc-selinux
-  hostPath:
-    path: /etc/selinux
 - name: lib-modules
   hostPath:
     path: /lib/modules

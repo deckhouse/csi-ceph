@@ -14,7 +14,6 @@ upgrade_notes:
 
 # Optional sections — delete rather than leave empty.
 # improvements: []
-# fixes: []
 # security: []
 # breaking: []
 # known_issues: []
@@ -26,3 +25,6 @@ docs:
 #     to: "1.1"
 #     changelog_url: "https://..."
 #     notes: "..."
+
+fixes:
+  - "The CSI node Pods of RBD and CephFS no longer mount `/etc/selinux` of the node. On a node whose root file system is read-only and has no such directory, such as a Deckhouse Engine node, that mount alone would keep the containers from being created. The driver does not use the directory."
