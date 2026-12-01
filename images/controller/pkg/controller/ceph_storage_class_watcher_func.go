@@ -454,6 +454,14 @@ func GetStoragecClassParams(cephSC *storagev1alpha1.CephStorageClass, controller
 		if reservedPercent != fsreserve.Default {
 			params[fsreserve.ParameterKey] = strconv.Itoa(reservedPercent)
 		}
+
+		skipFsck, err := skipFsckFromAnnotations(cephSC.Annotations)
+		if err != nil {
+			return nil, err
+		}
+		if skipFsck {
+			params[internal.CephStorageClassSkipFsckAnnotationKey] = "true"
+		}
 	}
 
 	if cephSC.Spec.Type == storagev1alpha1.CephStorageClassTypeCephFS {
@@ -465,6 +473,18 @@ func GetStoragecClassParams(cephSC *storagev1alpha1.CephStorageClass, controller
 	}
 
 	return params, nil
+}
+
+func skipFsckFromAnnotations(annotations map[string]string) (bool, error) {
+	value := annotations[internal.CephStorageClassSkipFsckAnnotationKey]
+	switch strings.TrimSpace(value) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s must be \"true\" or \"false\", got %q", internal.CephStorageClassSkipFsckAnnotationKey, value)
+	}
 }
 
 // updateCephStorageClassStatus records the outcome of a reconcile pass.

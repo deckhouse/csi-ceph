@@ -1,16 +1,22 @@
 # Draft scaffold for the next release. Before tagging, rename to vX.Y.Z.yaml
 # (the file name must match the git tag) and fill it in.
 date: "2026-xx-xx"
-summary: ""
-highlights: []
+summary: "The filesystem check before mounting an RBD volume can be turned off with an annotation on the `CephStorageClass`."
+
+highlights:
+  - "The `storage.deckhouse.io/skip-fsck` annotation lets large RBD volumes be mounted without a filesystem check that can take hours."
+
+new_features:
+  - "The `storage.deckhouse.io/skip-fsck: \"true\"` annotation on an RBD `CephStorageClass` makes the driver mount its volumes without running `fsck` first. Without the annotation the check runs as before. With it, checking the filesystems is the responsibility of the administrator; the FAQ describes the risks, when `e2fsck` goes through the whole filesystem, and how to check a volume manually."
+
+upgrade_notes:
+  - "The annotation applies to volumes created after it was set. Setting or removing it does not change existing volumes; the FAQ describes what to do with them."
 
 # Optional sections — delete rather than leave empty.
-# new_features: []
 # improvements: []
 # fixes: []
 # security: []
 # breaking: []
-# upgrade_notes: []
 # known_issues: []
 # docs: []
 # dependencies:

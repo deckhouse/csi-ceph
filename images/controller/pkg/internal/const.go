@@ -18,6 +18,7 @@ package internal
 
 const (
 	CephStorageClassVolumeSnapshotClassAnnotationKey = "storage.deckhouse.io/volumesnapshotclass"
+	CephStorageClassSkipFsckAnnotationKey            = "storage.deckhouse.io/skip-fsck"
 	CephClusterConnectionSecretPrefix                = "csi-ceph-secret-for-"
 	CSICephConfigMapName                             = "ceph-csi-config"
 	CreateReconcile                                  = "Create"

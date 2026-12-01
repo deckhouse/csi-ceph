@@ -1,0 +1,18 @@
+diff --git a/internal/rbd/nodeserver.go b/internal/rbd/nodeserver.go
+index 19ca301..453dcc3 100644
+--- a/internal/rbd/nodeserver.go
++++ b/internal/rbd/nodeserver.go
+@@ -1165,6 +1165,13 @@ func (ns *NodeServer) mountVolumeToStagePath(
+ 	if isBlock {
+ 		opt = append(opt, "bind")
+ 		err = diskMounter.MountSensitiveWithoutSystemd(devicePath, stagingPath, fsType, opt, nil)
++	} else if existingFormat != "" &&
++		parseBoolOption(ctx, req.GetVolumeContext(), "storage.deckhouse.io/skip-fsck", false) {
++		// Deckhouse: the StorageClass may ask for an existing filesystem to be
++		// mounted without fsck, which can take hours on a large volume. Mount it
++		// the way FormatAndMount() does once its fsck has finished.
++		log.UsefulLog(ctx, "skipping fsck of %s (%s) for volume %s", devicePath, existingFormat, req.GetVolumeId())
++		err = diskMounter.Mount(devicePath, stagingPath, fsType, append(opt, "defaults"))
+ 	} else {
+ 		err = diskMounter.FormatAndMount(devicePath, stagingPath, fsType, opt)
+ 	}

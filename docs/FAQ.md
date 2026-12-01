@@ -96,6 +96,118 @@ The reserve applies only to volumes created after the annotation was set — fil
 
 Changing the annotation makes the controller recreate the StorageClass, because `parameters` of an existing StorageClass are immutable in Kubernetes. Existing volumes and PVCs are not affected.
 
+## How to mount an RBD volume without checking its filesystem?
+
+Before mounting an already formatted RBD volume for writing, the driver runs `fsck -a`. The check is on by default because it repairs a damaged filesystem before a workload gets to write to it.
+
+For ext4 it usually takes seconds: `e2fsck` replays the journal, also after a node has gone down without unmounting the volume, and leaves a filesystem that is marked clean alone. It goes through the whole filesystem when:
+
+- the filesystem is marked as having errors, which the kernel does when it runs into damaged metadata or an I/O error while reading or writing it;
+- the filesystem has reached the mount count or the interval between checks set with `tune2fs -c` or `-i` (both are off in the filesystems the module creates);
+- the filesystem has no journal and was not unmounted cleanly.
+
+On a volume of several terabytes with millions of files on HDDs a full pass can take hours, and the Pod does not start until it ends. If `e2fsck` finds damage it must not repair on its own, the volume is not mounted and the Pod events have the error `'fsck' found errors on device ... but could not correct them`.
+
+To mount the volumes of a class without the check, annotate the `CephStorageClass`:
+
+```shell
+d8 k annotate cephstorageclass <name> storage.deckhouse.io/skip-fsck=true
+```
+
+The value is `true` or `false`; any other leaves the CephStorageClass with `Ready=False` and the reason in its status. The controller recreates the StorageClass, because `parameters` of an existing StorageClass are immutable in Kubernetes. The driver records every skipped check in the log of the `node` container of the `csi-node-rbd` Pod as `skipping fsck of <device>`.
+
+The annotation is meaningful for RBD volumes with `volumeMode: Filesystem` only. CephFS volumes are not checked anyway, so it is ignored on a CephFS class. It changes nothing for XFS: `fsck.xfs` does not check the filesystem, and XFS replays its journal while being mounted.
+
+Checking the filesystems of such volumes becomes the responsibility of the administrator:
+
+- a filesystem marked as having errors is mounted as is, and the damage can grow and reach the data;
+- the kernel refuses to expand a mounted ext4 that is marked as having errors, so expanding such a volume fails;
+- a volume that `fsck` would not have let through is mounted.
+
+### What about the volumes that already exist?
+
+The annotation applies to volumes created after it was set, including clones and volumes restored from snapshots. The driver reads the parameter from `spec.csi.volumeAttributes` of the PersistentVolume, which is written when the volume is created and is immutable in Kubernetes. For the same reason removing the annotation does not bring the check back for volumes created while it was set.
+
+If a full pass keeps an existing volume from being mounted, check the volume manually once, as described below: this clears the error mark, and the next mounts are fast again without the annotation.
+
+To turn the check off for an existing volume, recreate its PersistentVolume with the attribute. The RBD image and its data stay in place.
+
+1. Stop the workload that uses the volume and wait until the volume is detached: the command must print nothing.
+
+   ```shell
+   d8 k get volumeattachment | grep -w <pv>
+   ```
+
+2. Keep the RBD image when the claim is deleted, and make sure that the command prints `Retain`:
+
+   ```shell
+   d8 k patch pv <pv> --type merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+   d8 k get pv <pv> -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
+   ```
+
+3. Save both objects without the fields the cluster sets, and add the attribute to the PersistentVolume:
+
+   ```shell
+   d8 k get pv <pv> -o json | jq '
+     del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.finalizers,
+         .spec.claimRef.uid, .spec.claimRef.resourceVersion)
+     | .spec.csi.volumeAttributes["storage.deckhouse.io/skip-fsck"] = "true"' > pv.json
+   d8 k -n <namespace> get pvc <pvc> -o json | jq '
+     del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.finalizers,
+         .metadata.annotations["pv.kubernetes.io/bind-completed"],
+         .metadata.annotations["pv.kubernetes.io/bound-by-controller"])' > pvc.json
+   ```
+
+4. Recreate them and wait until the PersistentVolumeClaim is `Bound`:
+
+   ```shell
+   d8 k -n <namespace> delete pvc <pvc>
+   d8 k delete pv <pv>
+   d8 k create -f pv.json
+   d8 k create -f pvc.json
+   d8 k -n <namespace> get pvc <pvc>
+   ```
+
+5. Put the previous reclaim policy back and start the workload. Run this command only if the policy was `Delete` before step 2:
+
+   ```shell
+   d8 k patch pv <pv> --type merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+   ```
+
+### How to check a volume manually?
+
+1. Stop the workload that uses the volume and find its image:
+
+   ```shell
+   d8 k get pv <pv> -o jsonpath='{.spec.csi.volumeAttributes.pool}/{.spec.csi.volumeAttributes.imageName}{"\n"}'
+   ```
+
+2. On a host with a Ceph client and access to the pool, make sure that nobody uses the image: `rbd status` must print `Watchers: none`. Checking a mounted filesystem can destroy it.
+
+   ```shell
+   rbd status <pool>/<image>
+   ```
+
+3. Map the image, check it and unmap it. `rbd map` prints the device to check. If `msCrcData` of the module is `false`, add `-o ms_mode=legacy` to `rbd map`.
+
+   ```shell
+   rbd map <pool>/<image>
+   e2fsck -f -C 0 /dev/rbd<N>
+   rbd unmap /dev/rbd<N>
+   ```
+
+   For XFS run `xfs_repair /dev/rbd<N>` instead of `e2fsck`.
+
+### How to turn the check back on?
+
+Remove the annotation:
+
+```shell
+d8 k annotate cephstorageclass <name> storage.deckhouse.io/skip-fsck-
+```
+
+Volumes created from then on are checked. For a volume created while the annotation was set, recreate the PersistentVolume as described above, with `del(.spec.csi.volumeAttributes["storage.deckhouse.io/skip-fsck"])` in place of the assignment.
+
 ## What do the status conditions and reasons mean?
 
 `CephClusterConnection` and `CephStorageClass` publish the `Ready` condition. Its status and reason are in the `READY` and `REASON` columns, and its message says what is wrong:
