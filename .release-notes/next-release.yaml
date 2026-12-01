@@ -18,7 +18,8 @@ upgrade_notes:
 # security: []
 # breaking: []
 # known_issues: []
-# docs: []
+docs:
+  - "README lists the components, ports and directions that must be open between the Kubernetes nodes and Ceph, and says which monitor port to set in `spec.monitors`: with port 3300 alone CephFS volumes are not mounted. FAQ describes how to find a closed port when volumes are neither created nor mounted."
 # dependencies:
 #   - name: component
 #     from: "1.0"

@@ -18,7 +18,8 @@ upgrade_notes:
 # security: []
 # breaking: []
 # known_issues: []
-# docs: []
+docs:
+  - "В README перечислены компоненты и порты Ceph, которые должны быть доступны с узлов Kubernetes, и указано, какой порт мониторов задавать в `spec.monitors`: если указан только порт 3300, тома CephFS не монтируются. В FAQ описано, как найти закрытый порт, если тома не создаются и не монтируются."
 # dependencies:
 #   - name: component
 #     from: "1.0"

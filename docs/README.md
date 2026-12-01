@@ -16,7 +16,7 @@ When switching from the `ceph-csi` module to `csi-ceph`, an automatic migration 
 
 1. Set the replica count to zero for all operators (redis, clickhouse, kafka, etc.). Exception: the `prometheus` operator will be disabled automatically.
 
-1. Disable the `ceph-csi` module and [enable](#connecting-to-ceph-cluster) `csi-ceph`.
+1. Disable the `ceph-csi` module and [enable](#connecting-to-a-ceph-cluster) `csi-ceph`.
 
 1. Wait for the operation to complete. The Deckhouse logs should show the message "Finished migration from Ceph CSI module".
 
@@ -27,6 +27,45 @@ When switching from the `ceph-csi` module to `csi-ceph`, an automatic migration 
 {{< alert level="warning" >}}
 If Ceph StorageClass was created without using the `CephCSIDriver` resource, manual migration will be required. Contact technical support.
 {{< /alert >}}
+
+## Network requirements
+
+The module needs access to **all** components of the Ceph cluster, not only to the monitors. The monitors tell a client the addresses of the other components, and the client then connects to them directly. If only the monitor ports are open, the [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) and the [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) still become `Ready`, because this condition does not check that Ceph is reachable, but volumes are neither created nor mounted.
+
+| Component | TCP ports | What needs it |
+|---|---|---|
+| Monitors (mon) | 3300 (messenger protocol msgr2) and 6789 (msgr1) | Every operation. |
+| OSD | 6800–7568 | Creating and mounting volumes of both types, and all reads and writes of data. |
+| Managers (mgr) | 6800–7568 | Creating and mounting CephFS volumes and deleting RBD volumes. |
+| Metadata servers (MDS) | 6800–7568 | Mounting CephFS volumes and working with their files. Not needed if only RBD is used. |
+
+6800–7568 is the default range of the `ms_bind_port_min` and `ms_bind_port_max` options of Ceph 17 and later; in Ceph 16 it is 6800–7300. The OSDs, managers and metadata servers of one host take the first free ports of the range and can take other ports after a restart, so open the whole range to every host of the Ceph cluster.
+
+Open the ports:
+
+- from **all** nodes of the Kubernetes cluster: the `csi-node-rbd` and `csi-node-cephfs` pods run on every node, and the kernel of the node reads and writes the data itself;
+- from the nodes with the `csi-controller-rbd` and `csi-controller-cephfs` pods: they create and delete volumes and use the network of the node;
+- for the `controller` pod of the module: it reads the pool space and the RBD image watchers and uses the pod network, not the network of the node.
+
+Both monitor ports and both messenger protocols are needed because different clients use different ones. With monitors listed as `<IP>:6789` and msgr2 enabled in Ceph:
+
+| Client | Monitors | Other components |
+|---|---|---|
+| CSI driver and the controller of the module (librados) | 6789 first, then 3300 | msgr2 |
+| RBD volume on a node (kernel) | 3300 | msgr2 |
+| CephFS volume on a node (kernel) | 6789 | msgr1 |
+
+When `msCrcData` is `false`, the kernel uses msgr1 for RBD volumes as well.
+
+### Which port to use in the monitors list
+
+Use port 6789 in `spec.monitors`, and open port 3300 too:
+
+- Listing **only** port 3300 is supported for RBD, but does not work for CephFS. The module does not set the `ms_mode` option of the CephFS kernel client, and without it the client speaks msgr1, while port 3300 accepts msgr2 only. Volumes are created, but not mounted: the mount fails after about a minute with `mount error: no mds (Metadata Server) is up`, and the kernel log of the node shows `libceph: mon0 (1)10.0.0.10:3300 socket closed (con state V1_BANNER)`.
+- Listing each monitor twice, with port 3300 and with port 6789, works for both volume types, but has no advantage: a CephFS mount takes several seconds longer when the kernel picks an address with port 3300 first.
+- Leaving port 3300 closed does not work with any list if the monitors have msgr2 enabled, that is, `ceph mon dump` shows both port 3300 and port 6789 for them. The CSI driver learns the msgr2 addresses from the monitors and does not return to port 6789; the operation fails after 5 minutes with `Connection timed out`.
+
+To find a closed port, see the [FAQ](/modules/csi-ceph/faq.html#why-are-volumes-neither-created-nor-mounted-while-the-monitors-are-reachable).
 
 ## Connecting to a Ceph cluster
 
@@ -142,9 +181,11 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    This will output information about the created StorageClass:
 
    ```console
-   NAME          PROVISIONER        RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-   ceph-rbd-sc   rbd.csi.ceph.com   Delete          WaitForFirstConsumer   true                   15s
-   ceph-fs-sc    rbd.csi.ceph.com   Delete          WaitForFirstConsumer   true                   15s
+   NAME          PROVISIONER           RECLAIMPOLICY   VOLUMEBINDINGMODE   ALLOWVOLUMEEXPANSION   AGE
+   ceph-rbd-sc   rbd.csi.ceph.com      Delete          Immediate           true                   15s
+   ceph-fs-sc    cephfs.csi.ceph.com   Delete          Immediate           true                   15s
    ```
+
+   The module always creates a StorageClass with the `Immediate` volume binding mode: the volume is provisioned as soon as the PersistentVolumeClaim is created. There is no parameter to change it.
 
 Ceph cluster connection setup is complete. You can use the created StorageClass to create PersistentVolumeClaim in your applications.

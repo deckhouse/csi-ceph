@@ -368,3 +368,66 @@ d8 k get events -A --field-selector reason=RBDImageNotWatched
 - **RBD.** Том, восстановленный из снапшота, — это клон copy-on-write (копирование при записи): он делит данные со снапшотом, пока ceph-csi не выполнит flatten — не скопирует данные так, что клон перестанет зависеть от родителя. ceph-csi делает это в фоне, когда цепочка снапшотов и восстановлений достигает 4 уровней (жёсткий предел — 8) или у образа больше 250 снапшотов; после этого том занимает в пуле полный размер. Удалённый образ переносится в корзину RBD (trash) и остаётся там, пока от него зависят снапшоты или восстановленные тома; затем менеджер Ceph удаляет его, повторяя попытки раз в несколько минут. Что ещё занимает место, показывает команда `rbd trash ls <pool>` в кластере Ceph.
 - **CephFS.** Том с доступом на запись, восстановленный из снапшота, — полная копия, которая создаётся в фоне: PVC привязывается, когда копирование закончено, а до этого удаление снапшота ждёт окончания копирования. Удалённый том, у которого есть снапшоты, остаётся в Ceph вместе с ними и удаляется с последним из них. Том только для чтения (`ReadOnlyMany`), восстановленный из снапшота, использует сам снапшот и держит его в Ceph, пока том не удалят.
 - VolumeSnapshotClass для CephStorageClass получает `reclaimPolicy` этого класса: при `Retain` удаление VolumeSnapshot оставляет снапшот в Ceph.
+
+## Почему тома не создаются и не монтируются, хотя мониторы доступны?
+
+Чаще всего потому, что с узлов Kubernetes закрыт порт OSD, менеджера или сервера метаданных либо порт 3300 мониторов. Все порты перечислены в [сетевых требованиях](/modules/csi-ceph/#сетевые-требования). Клиенты Ceph ждут закрытый порт и не сообщают об ошибке, поэтому в событиях видно следствие, а не причину:
+
+- Порт OSD закрыт для узла с подом `csi-controller-rbd` или `csi-controller-cephfs`: PVC остаётся в `Pending`, в логе драйвера ошибок нет. Через 10 минут появляется событие `ProvisioningFailed` с текстом `rpc error: code = DeadlineExceeded desc = context deadline exceeded`, и контейнер драйвера перезапускается. Повторный запрос, пришедший, пока первый ещё ждёт, отклоняется с другой ошибкой:
+
+  ```text
+  rpc error: code = Aborted desc = an operation with the given Volume ID pvc-<UID> already exists
+  ```
+
+- Порт OSD закрыт для узла с подом: под остаётся в `ContainerCreating`. Через 2 минуты появляется событие `FailedMount` с `DeadlineExceeded`, а в следующих событиях — `an operation with the given Volume ID <ID> already exists`.
+- Закрыт порт активного менеджера: тома RBD создаются и монтируются, но не удаляются, а тома CephFS не создаются и не монтируются.
+- Закрыт порт сервера метаданных: тома CephFS создаются, но не монтируются. Примерно через 3 минуты в логе `csi-node-cephfs` появляется `mount error 110 = Connection timed out`.
+- Закрыты только порты OSD для msgr1: под с томом CephFS запускается, но чтение и запись зависают.
+
+Ошибка с текстом `already exists` не означает, что том уже создан. Пока порт закрыт, перезапуск драйвера не помогает. После открытия порта тома создаются и монтируются без перезапуска чего-либо, в течение двух минут.
+
+Условие `Ready` у `CephClusterConnection` и `CephStorageClass` остаётся `True`, потому что доступность Ceph оно не проверяет. Если OSD недоступны поду `controller` модуля, в его логе появляется `unable to read the space of the RBD pools` с `Connection timed out`.
+
+Чтобы найти закрытый порт:
+
+1. Выполните `rbd ls` в контейнере драйвера. Ключ пользователя Ceph берётся из секрета подключения и передаётся через стандартный ввод, поэтому не попадает ни в командную строку, ни в файл:
+
+   ```shell
+   d8 k -n d8-csi-ceph get secret csi-ceph-secret-for-<подключение> -o jsonpath='{.data.userKey}' | base64 -d \
+     | d8 k -n d8-csi-ceph exec -i deploy/csi-controller-rbd -c rbdplugin -- \
+       timeout 60 rbd ls <пул> -m <мониторы> --id <пользователь> --keyfile=- \
+       --client_mount_timeout 20 --rados_osd_op_timeout 20
+   ```
+
+   `<мониторы>` — список из `spec.monitors` через запятую. Чтобы проверить узел, выполните ту же команду в поде `csi-node-rbd` этого узла с `-c node` вместо `deploy/csi-controller-rbd -c rbdplugin`.
+
+   Команда выводит список образов, если доступны мониторы и OSD, на котором хранится этот список. Сообщение `couldn't connect to the cluster!` вместе с `Connection timed out` означает, что недоступны мониторы, например закрыт порт 3300. `Connection timed out` без этого сообщения означает, что недоступен OSD. Если добавить `--debug_ms 1`, в выводе будет адрес, который не отвечает:
+
+   ```text
+   tick see no progress in more than 10000000 us during connecting to v2:10.0.0.11:6800/3582911802, fault.
+   ```
+
+   Менеджеры проверяются похожей командой для CephFS. Здесь `csi` — значение `subvolumeGroup` подключения по умолчанию. Команда выводит список подтомов (subvolume); если менеджер недоступен, команда завершается с кодом 124 через 60 секунд:
+
+   ```shell
+   d8 k -n d8-csi-ceph get secret csi-ceph-secret-for-<подключение> -o jsonpath='{.data.userKey}' | base64 -d \
+     | d8 k -n d8-csi-ceph exec -i deploy/csi-controller-cephfs -c controller -- \
+       timeout 60 ceph fs subvolume ls <fsName> csi -m <мониторы> --id <пользователь> --keyfile=-
+   ```
+
+1. Доступность одного OSD не означает, что доступны остальные. Выведите на стороне Ceph адреса всех компонентов:
+
+   ```shell
+   ceph mon dump -f json | jq -r '.mons[].public_addrs.addrvec[].addr'
+   ceph mgr dump -f json | jq -r '.active_addrs.addrvec[].addr'
+   ceph osd dump -f json | jq -r '.osds[].public_addrs.addrvec[].addr'
+   ceph fs dump -f json | jq -r '.filesystems[].mdsmap.info[].addrs.addrvec[].addr'
+   ```
+
+   На каждом узле Kubernetes проверьте, что к ним можно подключиться:
+
+   ```shell
+   for a in <адреса>; do
+     timeout 3 bash -c "</dev/tcp/${a%:*}/${a##*:}" 2>/dev/null && echo "$a open" || echo "$a closed"
+   done
+   ```

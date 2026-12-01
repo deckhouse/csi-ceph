@@ -368,3 +368,66 @@ Any order of deletion is allowed: a PVC, a VolumeSnapshot and a volume restored 
 - **RBD.** A volume restored from a snapshot is a copy-on-write clone: it shares data with the snapshot until ceph-csi flattens it, that is, copies the data so that the clone no longer depends on its parent. ceph-csi flattens clones in the background when a chain of snapshots and restores reaches 4 levels (the hard limit is 8) or an image has more than 250 snapshots; a flattened volume takes its full size in the pool. A deleted image is moved to the RBD trash and stays there while snapshots or restored volumes still depend on it; the Ceph manager removes it afterwards, retrying every few minutes. To see what is still held, run `rbd trash ls <pool>` in the Ceph cluster.
 - **CephFS.** A read-write volume restored from a snapshot is a full copy, made in the background: the PVC binds when the copy is done, and until then deleting the snapshot waits for the copy. A deleted volume that has snapshots stays in Ceph with its snapshots and goes away with the last of them. A read-only (`ReadOnlyMany`) volume restored from a snapshot uses the snapshot itself and keeps it in Ceph until the volume is deleted.
 - The VolumeSnapshotClass of a CephStorageClass takes the `reclaimPolicy` of the class: with `Retain`, deleting a VolumeSnapshot leaves the snapshot in Ceph.
+
+## Why are volumes neither created nor mounted while the monitors are reachable?
+
+Most often because a port of the OSDs, managers or metadata servers, or port 3300 of the monitors, is closed on the way from the Kubernetes nodes. The [network requirements](/modules/csi-ceph/#network-requirements) list all the ports. Ceph clients wait for a closed port without reporting an error, so the events name the symptom and not the cause:
+
+- The port of an OSD is closed for the node of `csi-controller-rbd` or `csi-controller-cephfs`: the PVC stays `Pending`, and the log of the driver has no errors. After 10 minutes the event `ProvisioningFailed` with `rpc error: code = DeadlineExceeded desc = context deadline exceeded` appears and the container of the driver restarts. A retry made while the first request is still waiting is rejected with another error:
+
+  ```text
+  rpc error: code = Aborted desc = an operation with the given Volume ID pvc-<UID> already exists
+  ```
+
+- The port of an OSD is closed for the node with the Pod: the Pod stays `ContainerCreating`. After 2 minutes the event `FailedMount` with `DeadlineExceeded` appears, and later ones have `an operation with the given Volume ID <ID> already exists`.
+- The port of the active manager is closed: RBD volumes are created and mounted, but not deleted, and CephFS volumes are neither created nor mounted.
+- The port of a metadata server is closed: CephFS volumes are created, but not mounted. The log of `csi-node-cephfs` has `mount error 110 = Connection timed out` about 3 minutes later.
+- Only the msgr1 ports of the OSDs are closed: a Pod with a CephFS volume starts, but its reads and writes hang.
+
+The error with `already exists` does not mean that the volume exists. Restarting the driver does not help while the port is closed. After it is opened, volumes are created and mounted without restarting anything, within two minutes.
+
+`Ready` of the `CephClusterConnection` and of the `CephStorageClass` stays `True`, since it does not check that Ceph is reachable. If the OSDs are unreachable for the `controller` pod of the module, its log has `unable to read the space of the RBD pools` with `Connection timed out`.
+
+To find the closed port:
+
+1. Run `rbd ls` in the container of the driver. The key of the Ceph user is read from the Secret of the connection and passed through standard input, so it appears neither in the command line nor in a file:
+
+   ```shell
+   d8 k -n d8-csi-ceph get secret csi-ceph-secret-for-<connection> -o jsonpath='{.data.userKey}' | base64 -d \
+     | d8 k -n d8-csi-ceph exec -i deploy/csi-controller-rbd -c rbdplugin -- \
+       timeout 60 rbd ls <pool> -m <monitors> --id <user> --keyfile=- \
+       --client_mount_timeout 20 --rados_osd_op_timeout 20
+   ```
+
+   `<monitors>` is the list from `spec.monitors` separated by commas. To check a node, run the same command in its `csi-node-rbd` pod with `-c node` instead of `deploy/csi-controller-rbd -c rbdplugin`.
+
+   The command prints the list of images if the monitors and the OSD that keeps the list are reachable. `couldn't connect to the cluster!` with `Connection timed out` means that the monitors are not reachable, for example because port 3300 is closed. `Connection timed out` without it means that the OSD is not reachable. With `--debug_ms 1` added, the output names the address that does not respond:
+
+   ```text
+   tick see no progress in more than 10000000 us during connecting to v2:10.0.0.11:6800/3582911802, fault.
+   ```
+
+   The managers are checked by the same kind of command for CephFS. `csi` here is the default `subvolumeGroup` of the connection. The command prints the list of subvolumes; if the manager is not reachable, it ends with code 124 after 60 seconds:
+
+   ```shell
+   d8 k -n d8-csi-ceph get secret csi-ceph-secret-for-<connection> -o jsonpath='{.data.userKey}' | base64 -d \
+     | d8 k -n d8-csi-ceph exec -i deploy/csi-controller-cephfs -c controller -- \
+       timeout 60 ceph fs subvolume ls <fsName> csi -m <monitors> --id <user> --keyfile=-
+   ```
+
+1. One reachable OSD does not prove that the others are reachable. On the Ceph side, list the addresses of all components:
+
+   ```shell
+   ceph mon dump -f json | jq -r '.mons[].public_addrs.addrvec[].addr'
+   ceph mgr dump -f json | jq -r '.active_addrs.addrvec[].addr'
+   ceph osd dump -f json | jq -r '.osds[].public_addrs.addrvec[].addr'
+   ceph fs dump -f json | jq -r '.filesystems[].mdsmap.info[].addrs.addrvec[].addr'
+   ```
+
+   On each Kubernetes node, check that they can be reached:
+
+   ```shell
+   for a in <addresses>; do
+     timeout 3 bash -c "</dev/tcp/${a%:*}/${a##*:}" 2>/dev/null && echo "$a open" || echo "$a closed"
+   done
+   ```

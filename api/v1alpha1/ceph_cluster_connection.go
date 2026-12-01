@@ -60,6 +60,9 @@ type CephClusterConnectionSpec struct {
 	ClusterID string `json:"clusterID"`
 
 	// List of ceph-mon IP addresses in the format `10.0.0.10:6789`.
+	//
+	// Use port 6789: if only port 3300 is listed, CephFS volumes are not mounted. Port 3300 must be open as well when
+	// the monitors have msgr2 enabled.
 	Monitors []string `json:"monitors"`
 
 	// Ceph user name.
