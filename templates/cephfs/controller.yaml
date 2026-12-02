@@ -249,6 +249,7 @@
 {{- $_ := set $csiControllerConfig "additionalCsiControllerPodAnnotations" (dict "checksum/ceph-config" $cephConfigChecksum) }}
 
 {{- $_ := set $csiControllerConfig "livenessProbePort" 4246 }}
+{{- $_ := set $csiControllerConfig "csiControllerHostNetwork" "false" }}
 {{- $_ := set $csiControllerConfig "securityPolicyExceptionEnabled" true }}
 
 {{- include "helm_lib_csi_controller_manifests" (list . $csiControllerConfig) }}

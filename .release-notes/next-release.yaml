@@ -11,9 +11,12 @@ new_features:
 
 upgrade_notes:
   - "The annotation applies to volumes created after it was set. Setting or removing it does not change existing volumes; the FAQ describes what to do with them."
+  - "The `csi-controller-rbd` and `csi-controller-cephfs` Pods restart once to move to the Pod network. From then on they reach the Ceph monitors and OSDs from the Pod network: if a firewall or the CNI settings let only the node addresses reach the Ceph public network, allow the Pods of the nodes that run the controllers (the master nodes) before the update."
+
+improvements:
+  - "The `csi-controller-rbd` and `csi-controller-cephfs` Pods run in the Pod network instead of the host network, so their livenessprobe ports 4247 and 4246 are no longer taken on the nodes they run on."
 
 # Optional sections — delete rather than leave empty.
-# improvements: []
 # security: []
 # breaking: []
 # known_issues: []
