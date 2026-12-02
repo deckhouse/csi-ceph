@@ -21,6 +21,7 @@
 module csi-ceph-codegen-tools
 
 go 1.27.4
+
 tool (
 	github.com/deckhouse/deckhouse/pkg/crd-enricher/cmd/crd-enricher
 	sigs.k8s.io/controller-tools/cmd/controller-gen
@@ -28,7 +29,7 @@ tool (
 
 require (
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
-	github.com/deckhouse/deckhouse/pkg/crd-enricher v0.0.3-0.20261101060602-bd2c59c6fec4 // indirect
+	github.com/deckhouse/deckhouse/pkg/crd-enricher v0.0.3-0.20261128060633-c8b5143faf8b // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect

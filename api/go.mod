@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/deckhouse/sds-common-lib v0.25.0
-	k8s.io/apimachinery v0.37.2
+	k8s.io/apimachinery v0.37.3
 )
 
 require (
