@@ -115,10 +115,17 @@ Ceph — это масштабируемая распределённая сис
    EOF
    ```
 
-1. Проверьте создание подключения командой (`READY` должно быть `True`):
+1. Проверьте создание подключения командой (`READY` должно быть `True`; иначе колонка `REASON` и сообщение условия `Ready` подскажут, что не так, см. [FAQ](/modules/csi-ceph/faq.html#что-означают-условия-и-причины-в-статусе)):
 
    ```shell
    d8 k get cephclusterconnection ceph-cluster-1
+   ```
+
+   Чтобы прочитать само условие или дождаться его, выполните следующие команды:
+
+   ```shell
+   d8 k get cephclusterconnection ceph-cluster-1 -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
+   d8 k wait --for=condition=Ready cephclusterconnection/ceph-cluster-1 --timeout=5m
    ```
 
 1. Создайте объект StorageClass при помощи ресурса [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass). Ручное создание StorageClass без использования [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) может привести к ошибкам.
@@ -158,7 +165,7 @@ Ceph — это масштабируемая распределённая сис
    EOF
    ```
 
-1. Проверьте, что у созданных ресурсов [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) условие `Ready` равно `True`:
+1. Проверьте, что у созданных ресурсов [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) условие `Ready` равно `True` (если нет, см. [FAQ](/modules/csi-ceph/faq.html#что-означают-условия-и-причины-в-статусе)):
 
    ```shell
    d8 k get cephstorageclass

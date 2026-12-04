@@ -115,10 +115,17 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    EOF
    ```
 
-1. Verify the connection creation with the command (`READY` should be `True`):
+1. Verify the connection creation with the command (`READY` should be `True`; otherwise the `REASON` column and the message of the `Ready` condition say what is wrong, see [the FAQ](/modules/csi-ceph/faq.html#what-do-the-status-conditions-and-reasons-mean)):
 
    ```shell
    d8 k get cephclusterconnection ceph-cluster-1
+   ```
+
+   To read the condition itself or to wait for it, use the following commands:
+
+   ```shell
+   d8 k get cephclusterconnection ceph-cluster-1 -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
+   d8 k wait --for=condition=Ready cephclusterconnection/ceph-cluster-1 --timeout=5m
    ```
 
 1. Create a StorageClass object using the [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resource. Manual creation of StorageClass without using [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) may lead to errors.
@@ -158,7 +165,7 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    EOF
    ```
 
-1. Verify that the created [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resources are `Ready`:
+1. Verify that the `Ready` condition of the created [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resources is `True` (see [the FAQ](/modules/csi-ceph/faq.html#what-do-the-status-conditions-and-reasons-mean) if it is not):
 
    ```shell
    d8 k get cephstorageclass

@@ -10,3 +10,6 @@ breaking:
 
 upgrade_notes:
   - "Если правила маршрутизации, silence или подавления в Alertmanager всё ещё выбирают `StorageClassNewCephClusterConnectionCreated`, `StorageClassCephClusterAuthenticationNotMigrated`, `StorageClassPossibleProblemWithAllowVolumeExpansion`, `StorageClassPossibleProblemWithMountOptions`, `StorageClassPossibleProblemWithCephfsPool` и `CsiCephRBDVolumeWithoutWatch`, замените имена на `D8CsiCephStorageClassNewCephClusterConnectionCreated`, `D8CsiCephStorageClassCephClusterAuthenticationNotMigrated`, `D8CsiCephStorageClassPossibleProblemWithAllowVolumeExpansion`, `D8CsiCephStorageClassPossibleProblemWithMountOptions`, `D8CsiCephStorageClassPossibleProblemWithCephfsPool` и `D8CsiCephRBDVolumeWithoutWatch` до обновления: после него старые имена больше не срабатывают, и такие правила перестанут совпадать."
+
+docs:
+  - "Быстрый старт проверяет условие `Ready` у подключения и класса и ссылается на FAQ об условиях и причинах."

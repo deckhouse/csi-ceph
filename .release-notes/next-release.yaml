@@ -10,3 +10,6 @@ breaking:
 
 upgrade_notes:
   - "If your Alertmanager routes, silences or inhibition rules still match `StorageClassNewCephClusterConnectionCreated`, `StorageClassCephClusterAuthenticationNotMigrated`, `StorageClassPossibleProblemWithAllowVolumeExpansion`, `StorageClassPossibleProblemWithMountOptions`, `StorageClassPossibleProblemWithCephfsPool` and `CsiCephRBDVolumeWithoutWatch`, change them to `D8CsiCephStorageClassNewCephClusterConnectionCreated`, `D8CsiCephStorageClassCephClusterAuthenticationNotMigrated`, `D8CsiCephStorageClassPossibleProblemWithAllowVolumeExpansion`, `D8CsiCephStorageClassPossibleProblemWithMountOptions`, `D8CsiCephStorageClassPossibleProblemWithCephfsPool` and `D8CsiCephRBDVolumeWithoutWatch` before the update: after it the old names no longer fire and such rules stop matching."
+
+docs:
+  - "The quick start checks the `Ready` condition of the connection and of the class and links to the FAQ on conditions and reasons."
