@@ -1,22 +1,11 @@
-{{- /* Webhook TLS Certs Secret */ -}}
-{{- $secretConfig := dict
-  "valuesKey" "csiCeph"
-  "webhookCertPath" "internal.customWebhookCert"
-}}
-{{ include "helm_lib_module_webhook_certs_secret" (list . $secretConfig) }}
-
 {{- /* StorageClass label ignored prefixes: system list (hardcoded in internal values) +
        user-configurable list from ModuleConfig. Comma-joined for the controller. */ -}}
 {{- $systemIgnoredPrefixes := default (list) .Values.csiCeph.internal.storageClassLabelIgnoredPrefixesSystem }}
 {{- $userIgnoredPrefixes := default (list) .Values.csiCeph.storageClassLabelIgnoredPrefixes }}
 {{- $ignoredPrefixes := concat $systemIgnoredPrefixes $userIgnoredPrefixes | uniq }}
 
-{{- /* Controller Deployment */ -}}
 {{- $config := dict
   "valuesKey" "csiCeph"
-  "webhookEnabled" true
-  "webhooksInController" true
-  "webhookCertPath" "internal.customWebhookCert"
   "controllerMetricsPort" (int .Values.csiCeph.internal.controllerMetricsPort)
   "controllerMetricsProxyPort" (int .Values.csiCeph.internal.controllerMetricsProxyPort)
   "controllerMetricsInProcessAuthorization" true
@@ -29,35 +18,16 @@
 }}
 {{ include "helm_lib_module_controller_manifests" (list . $config) }}
 
-{{- /*
-  Webhook Service. It carries the metrics port too: the controller and the
-  webhook share a pod, so one Service can front both, and a ServiceMonitor needs
-  a Service to select.
-*/ -}}
-{{- $serviceConfig := dict
-  "additionalPorts" (list (dict
-    "name" "https-metrics"
-    "port" (int .Values.csiCeph.internal.controllerMetricsProxyPort)
-    "targetPort" "https-metrics"
-  ))
+{{- $guard := dict
+  "provisioners" (list "cephfs.csi.ceph.com" "rbd.csi.ceph.com")
+  "classKind" "CephStorageClass"
 }}
-{{ include "helm_lib_module_webhook_service" (list . $serviceConfig) }}
+{{ include "helm_lib_storage_class_guard_policy" (list . $guard) }}
 
-{{- /* ValidatingWebhookConfiguration */ -}}
-{{- $webhookConfig := dict
-  "name" "sc-validation"
-  "webhookName" "sc-validation"
-  "valuesKey" "csiCeph"
-  "path" "/sc-validate"
-  "rules" (list (dict "apiGroups" (list "storage.k8s.io") "apiVersions" (list "v1") "operations" (list "*") "resources" (list "storageclasses") "scope" "Cluster"))
+{{- $nameConflict := dict
+  "group" "storage.deckhouse.io"
+  "resource" "cephstorageclasses"
+  "classKind" "CephStorageClass"
+  "provisioners" (list "cephfs.csi.ceph.com" "rbd.csi.ceph.com")
 }}
-{{ include "helm_lib_module_validating_webhook_configuration" (list . $webhookConfig) }}
-
-{{- $cscWebhookConfig := dict
-  "name" "csc-validation"
-  "webhookName" "csc-validation"
-  "valuesKey" "csiCeph"
-  "path" "/csc-validate"
-  "rules" (list (dict "apiGroups" (list "storage.deckhouse.io") "apiVersions" (list "v1alpha1") "operations" (list "CREATE") "resources" (list "cephstorageclasses") "scope" "Cluster"))
-}}
-{{ include "helm_lib_module_validating_webhook_configuration" (list . $cscWebhookConfig) }}
+{{ include "helm_lib_storage_class_name_conflict_policy" (list . $nameConflict) }}

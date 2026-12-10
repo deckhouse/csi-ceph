@@ -6,5 +6,6 @@ descriptions:
   en: "Provides integration with Ceph clusters, allows dynamic storage management and the use of StorageClass based on RBD (RADOS Block Device) or CephFS."
   ru: "Обеспечивает интеграцию с Ceph-кластерами, позволяет динамически управлять хранилищем и использовать StorageClass на основе RBD (RADOS Block Device) или CephFS."
 requirements:
-  deckhouse: ">= 1.72"
+  kubernetes: ">= 1.30"
+  deckhouse: ">= 1.74"
 namespace: "d8-csi-ceph"

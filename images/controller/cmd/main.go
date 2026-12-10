@@ -28,7 +28,6 @@ import (
 	sv1 "k8s.io/api/storage/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -44,11 +43,9 @@ import (
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/kubutils"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/rbdcapacity"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/rbdwatch"
-	"github.com/deckhouse/csi-ceph/images/webhooks/handlers"
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-common-lib/monitoring"
 	"github.com/deckhouse/sds-common-lib/monitoring/metricsauth"
-	"github.com/deckhouse/sds-common-lib/webhookserver"
 )
 
 var (
@@ -182,29 +179,6 @@ func main() {
 	if err = metrics.Registry.Register(rbdcapacity.Collector{Publisher: capacityPublisher}); err != nil {
 		log.Error("unable to register the RBD capacity metrics", logger.Err(err))
 		os.Exit(1)
-	}
-
-	webhookOpts, webhooksEnabled, err := webhookserver.OptionsFromEnv()
-	if err != nil {
-		log.Error("unable to read the webhook server configuration", logger.Err(err))
-		os.Exit(1)
-	}
-	if webhooksEnabled {
-		cs, err := kubernetes.NewForConfig(kConfig)
-		if err != nil {
-			log.Error("unable to create the Kubernetes client for the webhooks", logger.Err(err))
-			os.Exit(1)
-		}
-		hs, err := handlers.Handlers(baseLog.Named("webhooks"), cs)
-		if err != nil {
-			log.Error("unable to create the webhook handlers", logger.Err(err))
-			os.Exit(1)
-		}
-		if err = webhookserver.Add(mgr, webhookOpts, hs); err != nil {
-			log.Error("unable to add the webhook server", logger.Err(err))
-			os.Exit(1)
-		}
-		log.Info("serving the admission webhooks", "port", webhookOpts.Port, "certDir", webhookOpts.CertDir)
 	}
 
 	if err = controller.RegisterReadinessMetric(mgr, baseLog.Named("readiness")); err != nil {

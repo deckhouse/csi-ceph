@@ -6,11 +6,14 @@ highlights: []
 
 # Необязательные разделы — пустые не оставлять, а удалять.
 # new_features: []
-# improvements: []
+improvements:
+  - "Проверки StorageClass и CephStorageClass выполняются ValidatingAdmissionPolicy внутри kube-apiserver вместо validating-вебхуков в поде контроллера, с прежними правилами и сообщениями. Недоступный контроллер больше не блокирует создание и изменение StorageClass в кластере. Сервер вебхуков и его сертификаты удалены."
 # fixes: []
 # security: []
-# breaking: []
-# upgrade_notes: []
+breaking:
+  - "Требуется Kubernetes 1.30 или новее. Отказ в admission теперь возвращается с HTTP 403 от ValidatingAdmissionPolicy."
+upgrade_notes:
+  - "Во время обновления, пока Helm не удалит старые ValidatingWebhookConfiguration модуля, операции со StorageClass в кластере могут несколько секунд завершаться ошибкой подключения к вебхуку; повторите их."
 # known_issues: []
 # docs: []
 # dependencies:

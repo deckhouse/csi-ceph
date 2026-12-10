@@ -9,13 +9,11 @@ git:
     includePaths:
       - api
       - images/{{ $.ImageName }}
-      - images/webhooks
     stageDependencies:
       install:
         - '**/*'
     excludePaths:
       - images/{{ $.ImageName }}/werf.inc.yaml
-      - images/webhooks/werf.inc.yaml
 
 shell:
   install:
@@ -79,8 +77,6 @@ import:
     add: /{{ $.ImageName }}
     to: /{{ $.ImageName }}
     before: setup
-git:
-{{- include "image mount points" . }}
 imageSpec:
   config:
     entrypoint: ["/{{ $.ImageName }}"]

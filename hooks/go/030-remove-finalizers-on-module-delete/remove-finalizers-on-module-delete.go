@@ -24,11 +24,8 @@ import (
 	"github.com/deckhouse/module-sdk/pkg"
 	"github.com/deckhouse/module-sdk/pkg/registry"
 	snapv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
-	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
-	v1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
-	sv1 "k8s.io/api/storage/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -64,11 +61,10 @@ func handlerRemoveFinalizersOnModuleDelete(ctx context.Context, input *pkg.HookI
 	var resultErr error
 
 	cl, err := kubeclient.New(
-		admissionregistrationv1.AddToScheme,
 		clientgoscheme.AddToScheme,
 		extv1.AddToScheme,
-		v1.AddToScheme,
-		sv1.AddToScheme,
+		corev1.AddToScheme,
+		storagev1.AddToScheme,
 		snapv1.AddToScheme)
 	if err != nil {
 		return fmt.Errorf("failed to initialize kube client: %w", err)
@@ -94,17 +90,6 @@ func handlerRemoveFinalizersOnModuleDelete(ctx context.Context, input *pkg.HookI
 		for i := range configMapList.Items {
 			if err := removeFinalizersFromObject(ctx, cl, &configMapList.Items[i], input.Logger); err != nil {
 				resultErr = errors.Join(resultErr, err)
-			}
-		}
-	}
-
-	// Delete ValidatingWebhookConfigurations if configured
-	for _, name := range consts.WebhookConfigurationsToDelete {
-		vwc := &admissionregistrationv1.ValidatingWebhookConfiguration{}
-		if err := cl.Get(ctx, client.ObjectKey{Name: name}, vwc); err == nil {
-			input.Logger.Info(fmt.Sprintf("[%s]: Deleting ValidatingWebhookConfiguration %s", hookName, name))
-			if err := cl.Delete(ctx, vwc); err != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("[%s]: failed to delete ValidatingWebhookConfiguration %s: %w", hookName, name, err))
 			}
 		}
 	}

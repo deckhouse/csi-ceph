@@ -17,18 +17,13 @@ limitations under the License.
 package consts
 
 const (
-	ModuleName       string = "csiCeph"
-	ModuleNamespace  string = "d8-csi-ceph"
-	ModulePluralName string = "csi-ceph"
-	WebhookCertCn    string = "webhooks"
+	ModuleNamespace string = "d8-csi-ceph"
 )
 
 var AllowedProvisioners = []string{
 	"rbd.csi.ceph.com",
 	"cephfs.csi.ceph.com",
 }
-
-var WebhookConfigurationsToDelete = []string{}
 
 // CRGVKsForFinalizerRemoval lists CRs from module's crd folder for finalizer removal on module delete.
 var CRGVKsForFinalizerRemoval = []CRGVK{
