@@ -1,6 +1,6 @@
 module github.com/deckhouse/csi-ceph/images/webhooks
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/deckhouse/sds-common-lib v0.27.0

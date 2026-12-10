@@ -1,6 +1,6 @@
 module github.com/deckhouse/csi-ceph/hooks/go
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/deckhouse/csi-ceph/api v0.0.0-20251016081727-8de00d43187a
