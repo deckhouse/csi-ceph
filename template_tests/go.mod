@@ -3,7 +3,7 @@ module github.com/deckhouse/csi-ceph/template_tests
 go 1.27.5
 
 require (
-	helm.sh/helm/v3 v3.22.1
+	helm.sh/helm/v3 v3.22.2
 	sigs.k8s.io/yaml v1.6.0
 )
 
