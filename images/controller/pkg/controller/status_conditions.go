@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"errors"
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,31 +78,14 @@ func shouldPublishStatus(obj metav1.Object, reconcileErr error, shouldRequeue bo
 	return reconcileErr != nil || shouldRequeue
 }
 
-// shouldRetryFailedStorageClass reports whether the last reconcile pass of a
-// CephStorageClass is known to have failed, and so deserves another attempt even
-// when the StorageClass itself needs no change.
-//
-// "Known to have failed" is the operative part. The caller turns a true here
-// into internal.UpdateReconcile, which recreates the StorageClass — a delete
-// followed by a create — whenever its spec differs. An absent Ready condition is
-// not a failure: it is what every object written before this module published
-// conditions looks like, and treating it as one would send every StorageClass
-// through that path on every upgrade.
-//
-// The phase is consulted only for those pre-conditions objects, so that ones
-// that did fail before the upgrade are still picked up. Once the condition
-// exists it is the only thing that counts. WaitingForDependency is not a
-// failure of the class: the connection watch brings it back.
-func shouldRetryFailedStorageClass(status *storagev1alpha1.CephStorageClassStatus) bool {
-	if status == nil {
-		return false
-	}
-	if conditions.Get(status.Conditions, storagev1alpha1.ConditionTypeReady) == nil {
-		return status.Phase == internal.PhaseFailed
-	}
-	ready := conditions.Get(status.Conditions, storagev1alpha1.ConditionTypeReady)
-	return ready.Status == metav1.ConditionFalse && ready.Reason != conditions.ReasonWaitingForDependency
-}
+// dependencyError says that a shared-engine call is waiting for another
+// object: a deletion held by a foreign finalizer, a create race, or an absent
+// optional CRD. readyCondition reports it as WaitingForDependency, the same as
+// waitingForConnectionError.
+type dependencyError struct{ msg string }
+
+func (e *dependencyError) Error() string { return e.msg }
+func (*dependencyError) Reason() string  { return conditions.ReasonWaitingForDependency }
 
 // waitingForConnectionError is the verdict of a CephStorageClass pass that did
 // its own part but whose CephClusterConnection is missing or not Ready.
@@ -110,6 +94,44 @@ type waitingForConnectionError struct {
 }
 
 func (e *waitingForConnectionError) Error() string { return e.msg }
+func (*waitingForConnectionError) Reason() string  { return conditions.ReasonWaitingForDependency }
+
+// readyCondition builds the Ready condition for a CephStorageClass reconcile
+// pass. generation is the metadata.generation the verdict is about.
+// reconcileErr is the error the pass returned, or nil on success. msg is the
+// human-readable summary the pass produced, used only when the condition does
+// not already carry a more specific explanation — on failure the error text
+// wins, because it says why the resource is not ready.
+//
+// An error that implements Reason() string — waitingForConnectionError,
+// dependencyError, *inuse.Error, *storageclass.ForeignError and
+// *snapshotclass.ForeignError among them — reports that reason instead of the
+// generic ReconcileFailed conditions.Ready would otherwise use, including
+// through wrapping with fmt.Errorf("...: %w", ...).
+func readyCondition(generation int64, reconcileErr error, msg string) metav1.Condition {
+	var reasoned interface {
+		error
+		Reason() string
+	}
+	if errors.As(reconcileErr, &reasoned) {
+		return metav1.Condition{
+			Type:               storagev1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reasoned.Reason(),
+			Message:            conditions.TruncateMessage(reasoned.Error()),
+			ObservedGeneration: generation,
+		}
+	}
+
+	cond := conditions.Ready(generation, reconcileErr)
+	if cond.Message == "" {
+		cond.Message = msg
+	}
+	if cond.Message == "" {
+		cond.Message = msgReconciled
+	}
+	return cond
+}
 
 func connectionMissing(name string) error {
 	return &waitingForConnectionError{msg: fmt.Sprintf("CephClusterConnection %q does not exist", name)}

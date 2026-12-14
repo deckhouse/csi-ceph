@@ -23,7 +23,11 @@ import (
 
 	v1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apiruntime "k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	storagev1alpha1 "github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/internal"
@@ -31,7 +35,51 @@ import (
 	"github.com/deckhouse/sds-common-lib/logger"
 )
 
-const skipFsckKey = "storage.deckhouse.io/skip-fsck"
+const (
+	skipFsckKey               = "storage.deckhouse.io/skip-fsck"
+	defaultClassAnnotationKey = "storageclass.kubernetes.io/is-default-class"
+)
+
+type storageClassWrites struct {
+	creates, updates, deletes int
+}
+
+// newStorageClassUpdateClient returns a fake client holding objs and counting
+// the writes to StorageClasses.
+func newStorageClassUpdateClient(t *testing.T, objs ...client.Object) (client.Client, *storageClassWrites) {
+	t.Helper()
+
+	scheme := apiruntime.NewScheme()
+	for _, add := range []func(*apiruntime.Scheme) error{clientgoscheme.AddToScheme, storagev1alpha1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatalf("adding scheme: %v", err)
+		}
+	}
+
+	writes := &storageClassWrites{}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*v1.StorageClass); ok {
+				writes.creates++
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if _, ok := obj.(*v1.StorageClass); ok {
+				writes.updates++
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*v1.StorageClass); ok {
+				writes.deletes++
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}).Build()
+
+	return cl, writes
+}
 
 func TestGetStoragecClassParams_SkipFsck(t *testing.T) {
 	classSpecs := map[string]storagev1alpha1.CephStorageClassSpec{
@@ -93,12 +141,17 @@ func TestGetStoragecClassParams_SkipFsck(t *testing.T) {
 }
 
 func TestSkipFsckAnnotationChangeReachesTheStorageClass(t *testing.T) {
-	const (
-		controllerNamespace = "d8-csi-ceph"
-		clusterID           = "cluster-1"
-	)
+	const controllerNamespace = "d8-csi-ceph"
 	ctx := context.Background()
 	log := logger.NewNop()
+
+	// A Ready CephClusterConnection "cc-1" is required: the full reconcile path
+	// resolves it before building the StorageClass, unlike the list-based
+	// functions this test used to call directly.
+	cc := cephConnectionWithReady(1, &metav1.Condition{
+		Type: storagev1alpha1.ConditionTypeReady, Status: metav1.ConditionTrue,
+		Reason: conditions.ReasonReconciled, ObservedGeneration: 1,
+	})
 
 	withAnnotations := func(annotations map[string]string) *storagev1alpha1.CephStorageClass {
 		cephSC := cephClassForConnectionTest()
@@ -121,22 +174,14 @@ func TestSkipFsckAnnotationChangeReachesTheStorageClass(t *testing.T) {
 				t.Fatal("the annotation change does not reach the reconciler")
 			}
 
-			existing, err := ConfigureStorageClass(tt.from, controllerNamespace, clusterID, nil)
+			existing, err := ConfigureStorageClass(tt.from, controllerNamespace, cc.Spec.ClusterID, nil)
 			if err != nil {
 				t.Fatalf("configuring the storage class: %v", err)
 			}
 			existing.Annotations[defaultClassAnnotationKey] = "true"
-			cl, writes := newStorageClassUpdateClient(t, existing)
+			cl, writes := newStorageClassUpdateClient(t, existing, cc, tt.to)
 
-			scList := &v1.StorageClassList{}
-			if err := cl.List(ctx, scList); err != nil {
-				t.Fatalf("listing storage classes: %v", err)
-			}
-			reconcileType, err := IdentifyReconcileFuncForStorageClass(log, scList, tt.to, controllerNamespace, clusterID, nil)
-			if err != nil || reconcileType != internal.UpdateReconcile {
-				t.Fatalf("reconcile type = %q (error: %v), want %q", reconcileType, err, internal.UpdateReconcile)
-			}
-			if _, _, err := reconcileStorageClassUpdateFunc(ctx, cl, log, scList, tt.to, controllerNamespace, clusterID, nil); err != nil {
+			if _, _, err := RunStorageClassEventReconcile(ctx, cl, cl, log, tt.to, controllerNamespace, nil); err != nil {
 				t.Fatalf("reconcile: %v", err)
 			}
 

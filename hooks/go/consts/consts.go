@@ -26,8 +26,18 @@ var AllowedProvisioners = []string{
 }
 
 // CRGVKsForFinalizerRemoval lists CRs from module's crd folder for finalizer removal on module delete.
+//
+// CephStorageClass and CephClusterAuthentication carry the module's own
+// finalizers too, the same as CephClusterConnection: once the controller
+// Deployment is gone, nothing else would release them, and module uninstall
+// would hang removing the CRDs while they still have CRs with finalizers.
+// VolumeSnapshotClasses created by earlier releases still carry the
+// StorageClass controller finalizer, which only the controller released.
 var CRGVKsForFinalizerRemoval = []CRGVK{
 	{Group: "storage.deckhouse.io", Version: "v1alpha1", Kind: "CephClusterConnection", Namespaced: false},
+	{Group: "storage.deckhouse.io", Version: "v1alpha1", Kind: "CephStorageClass", Namespaced: false},
+	{Group: "storage.deckhouse.io", Version: "v1alpha1", Kind: "CephClusterAuthentication", Namespaced: false},
+	{Group: "snapshot.storage.k8s.io", Version: "v1", Kind: "VolumeSnapshotClass", Namespaced: false},
 }
 
 type CRGVK struct {

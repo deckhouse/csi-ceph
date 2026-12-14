@@ -143,11 +143,7 @@ func reconcileCephClassAndPublish(t *testing.T, cl client.Client, cephSC *storag
 	t.Helper()
 	ctx := context.Background()
 
-	scList := &v1.StorageClassList{}
-	if err := cl.List(ctx, scList); err != nil {
-		t.Fatalf("listing StorageClasses: %v", err)
-	}
-	shouldRequeue, msg, reconcileErr := RunStorageClassEventReconcile(ctx, cl, logger.NewNop(), scList, nil, cephSC, "d8-csi-ceph", nil)
+	shouldRequeue, msg, reconcileErr := RunStorageClassEventReconcile(ctx, cl, cl, logger.NewNop(), cephSC, "d8-csi-ceph", nil)
 	if err := updateCephStorageClassStatus(ctx, cl, nil, cephSC, reconcileErr, msg); err != nil {
 		t.Fatalf("updating status: %v", err)
 	}
@@ -188,7 +184,7 @@ func TestCephStorageClassIsReconciledButWaitsForAConnectionThatIsNotReady(t *tes
 	})
 	cl := newCephClassConnectionTestClient(t, cephSC, cc)
 
-	shouldRequeue, ready, got, _ := reconcileCephClassAndPublish(t, cl, cephSC)
+	shouldRequeue, ready, _, _ := reconcileCephClassAndPublish(t, cl, cephSC)
 	if shouldRequeue {
 		t.Error("the connection watch brings the class back, a requeue is not needed")
 	}
@@ -202,9 +198,6 @@ func TestCephStorageClassIsReconciledButWaitsForAConnectionThatIsNotReady(t *tes
 	sc := &v1.StorageClass{}
 	if err := cl.Get(context.Background(), client.ObjectKey{Name: cephSC.Name}, sc); err != nil {
 		t.Fatalf("the StorageClass must be created while the connection is not Ready: %v", err)
-	}
-	if shouldRetryFailedStorageClass(got.Status) {
-		t.Error("WaitingForDependency must not recreate the StorageClass")
 	}
 }
 

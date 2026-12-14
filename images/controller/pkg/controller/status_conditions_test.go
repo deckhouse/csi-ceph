@@ -22,7 +22,6 @@ import (
 	"slices"
 	"testing"
 
-	v1 "k8s.io/api/storage/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
@@ -33,7 +32,6 @@ import (
 	storagev1alpha1 "github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/internal"
 	"github.com/deckhouse/sds-common-lib/conditions"
-	"github.com/deckhouse/sds-common-lib/logger"
 )
 
 func newStatusTestClient(t *testing.T, objs ...client.Object) client.Client {
@@ -489,90 +487,6 @@ func TestUpdateStatus_ReportsNotFoundForAGoneObject(t *testing.T) {
 			t.Fatalf("err = %v, want a NotFound", err)
 		}
 	})
-}
-
-// The status-driven retry must not be reachable for an object whose reconcile
-// never failed.
-//
-// The caller turns UpdateReconcile into an update pass, which recreates a
-// StorageClass whose spec differs. An object written before this module
-// published conditions carries phase=Created and no condition at all; reading
-// that as "not ready" would put every StorageClass in the cluster through that
-// pass on upgrade.
-func TestIdentifyReconcileFuncForStorageClass_StatusDrivenRetry(t *testing.T) {
-	const (
-		controllerNamespace = "d8-csi-ceph"
-		clusterID           = "cluster-id"
-	)
-
-	// Discards everything: the test asserts on the verdict, not on output, and
-	// the zero logger.Logger is no longer a silent no-op.
-	log := logger.NewNop()
-
-	readyStatus := func(status metav1.ConditionStatus, phase string) *storagev1alpha1.CephStorageClassStatus {
-		return &storagev1alpha1.CephStorageClassStatus{
-			Phase: phase,
-			Conditions: []metav1.Condition{{
-				Type:   storagev1alpha1.ConditionTypeReady,
-				Status: status,
-				Reason: conditions.ReasonReconciled,
-			}},
-		}
-	}
-
-	for _, tc := range []struct {
-		name   string
-		status *storagev1alpha1.CephStorageClassStatus
-		want   string
-	}{
-		{"upgraded from a controller that predates conditions",
-			&storagev1alpha1.CephStorageClassStatus{Phase: internal.PhaseCreated}, ""},
-		{"failed before the upgrade, still no conditions",
-			&storagev1alpha1.CephStorageClassStatus{Phase: internal.PhaseFailed}, internal.UpdateReconcile},
-		{"ready", readyStatus(metav1.ConditionTrue, internal.PhaseCreated), ""},
-		{"not ready", readyStatus(metav1.ConditionFalse, internal.PhaseFailed), internal.UpdateReconcile},
-		{"waiting for the connection", &storagev1alpha1.CephStorageClassStatus{
-			Phase: internal.PhaseFailed,
-			Conditions: []metav1.Condition{{
-				Type:   storagev1alpha1.ConditionTypeReady,
-				Status: metav1.ConditionFalse,
-				Reason: conditions.ReasonWaitingForDependency,
-			}},
-		}, ""},
-		{"no status at all", nil, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cephSC := &storagev1alpha1.CephStorageClass{
-				ObjectMeta: metav1.ObjectMeta{Name: "sc-1"},
-				Spec: storagev1alpha1.CephStorageClassSpec{
-					ClusterConnectionName: "cc-1",
-					ReclaimPolicy:         "Delete",
-					Type:                  storagev1alpha1.CephStorageClassTypeRBD,
-					RBD: &storagev1alpha1.CephStorageClassRBD{
-						DefaultFSType: "ext4",
-						Pool:          "pool",
-					},
-				},
-				Status: tc.status,
-			}
-
-			// The StorageClass exactly as a successful reconcile pass would
-			// have left it, so nothing but the status can drive the verdict.
-			existing, err := ConfigureStorageClass(cephSC, controllerNamespace, clusterID, nil)
-			if err != nil {
-				t.Fatalf("configuring the storage class: %v", err)
-			}
-			scList := &v1.StorageClassList{Items: []v1.StorageClass{*existing}}
-
-			got, err := IdentifyReconcileFuncForStorageClass(log, scList, cephSC, controllerNamespace, clusterID, nil)
-			if err != nil {
-				t.Fatalf("identifying the reconcile func: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("reconcile type = %q, want %q", got, tc.want)
-			}
-		})
-	}
 }
 
 // drainEvents returns what the fake recorder has received so far.

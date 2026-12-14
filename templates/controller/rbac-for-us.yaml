@@ -19,6 +19,7 @@
     (dict "apiGroups" (list "storage.k8s.io") "resources" (list "storageclasses") "verbs" (list "create" "delete" "list" "get" "watch" "update" "patch"))
     (dict "apiGroups" (list "storage.k8s.io") "resources" (list "volumeattachments") "verbs" (list "list" "get" "watch"))
     (dict "apiGroups" (list "") "resources" (list "persistentvolumes") "verbs" (list "list" "get" "watch"))
+    (dict "apiGroups" (list "") "resources" (list "persistentvolumeclaims") "verbs" (list "get" "list"))
     (dict "apiGroups" (list "snapshot.storage.k8s.io") "resources" (list "volumesnapshotclasses") "verbs" (list "create" "delete" "list" "get" "watch" "update" "patch"))
     (dict "apiGroups" (list "snapshot.storage.k8s.io") "resources" (list "volumesnapshotcontents") "verbs" (list "list" "get" "watch"))
   )

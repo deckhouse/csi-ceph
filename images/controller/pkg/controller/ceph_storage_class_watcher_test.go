@@ -19,7 +19,6 @@ package controller_test
 import (
 	"context"
 
-	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -80,15 +79,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Name).To(Equal(nameForCephSC))
 		Expect(csc.Finalizers).To(HaveLen(0))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal(`CephClusterConnection "not-existing" does not exist`))
 		Expect(shouldRequeue).To(BeTrue())
@@ -161,15 +152,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Name).To(Equal(nameForCephSC))
 		Expect(csc.Finalizers).To(HaveLen(0))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -228,15 +211,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Finalizers).To(HaveLen(1))
 		Expect(csc.Finalizers).To(ContainElement(controller.CephStorageClassControllerFinalizerName))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -278,15 +253,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		err = cl.Get(ctx, client.ObjectKey{Name: nameForCephSC}, csc)
 		Expect(err).NotTo(HaveOccurred())
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -322,15 +289,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Name).To(Equal(nameForRBDSC))
 		Expect(csc.Finalizers).To(HaveLen(0))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -372,15 +331,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Finalizers).To(HaveLen(1))
 		Expect(csc.Finalizers).To(ContainElement(controller.CephStorageClassControllerFinalizerName))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -416,15 +367,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		err = cl.Get(ctx, client.ObjectKey{Name: nameForRBDSC}, csc)
 		Expect(err).NotTo(HaveOccurred())
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -465,15 +408,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		err = cl.Get(ctx, client.ObjectKey{Name: nameForRBDSC}, csc)
 		Expect(err).NotTo(HaveOccurred())
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(shouldRequeue).To(BeTrue())
 
@@ -494,15 +429,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		err = cl.Update(ctx, csc)
 		Expect(err).NotTo(HaveOccurred())
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(shouldRequeue).To(BeTrue())
 
@@ -529,15 +456,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Finalizers).To(ContainElement(controller.CephStorageClassControllerFinalizerName))
 		Expect(csc.DeletionTimestamp).NotTo(BeNil())
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -574,15 +493,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Name).To(Equal(nameForBadSC))
 		Expect(csc.Finalizers).To(HaveLen(0))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 		Expect(csc.Finalizers).To(HaveLen(0))
@@ -621,15 +532,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Name).To(Equal(nameForBadSC))
 		Expect(csc.Finalizers).To(HaveLen(0))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 		Expect(csc.Finalizers).To(HaveLen(0))
@@ -669,15 +572,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Name).To(Equal(nameForCephSC))
 		Expect(csc.Finalizers).To(HaveLen(0))
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 
@@ -730,15 +625,7 @@ var _ = Describe(controller.CephStorageClassCtrlName, func() {
 		Expect(csc.Finalizers).To(ContainElement(controller.CephStorageClassControllerFinalizerName))
 		Expect(csc.DeletionTimestamp).NotTo(BeNil())
 
-		scList := &v1.StorageClassList{}
-		err = cl.List(ctx, scList)
-		Expect(err).NotTo(HaveOccurred())
-
-		vsClassList := &snapshotv1.VolumeSnapshotClassList{}
-		err = cl.List(ctx, vsClassList)
-		Expect(err).NotTo(HaveOccurred())
-
-		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, csc, controllerNamespace, nil)
+		shouldRequeue, _, err := controller.RunStorageClassEventReconcile(ctx, cl, cl, log, csc, controllerNamespace, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shouldRequeue).To(BeFalse())
 

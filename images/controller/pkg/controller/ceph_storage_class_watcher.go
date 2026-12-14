@@ -22,8 +22,7 @@ import (
 	"fmt"
 	"time"
 
-	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
-	v1 "k8s.io/api/storage/v1"
+	"github.com/google/go-cmp/cmp"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
@@ -37,9 +36,10 @@ import (
 
 	v1alpha1 "github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/config"
-	"github.com/deckhouse/csi-ceph/images/controller/pkg/internal"
 	"github.com/deckhouse/sds-common-lib/conditions"
+	"github.com/deckhouse/sds-common-lib/inuse"
 	"github.com/deckhouse/sds-common-lib/logger"
+	"github.com/deckhouse/sds-common-lib/storageclass"
 )
 
 const (
@@ -56,13 +56,33 @@ const (
 	CephStorageClassCephFSProvisioner = "cephfs.csi.ceph.com"
 
 	CephStorageClassControllerFinalizerName = "storage.deckhouse.io/ceph-storage-class-controller"
-	CephStorageClassManagedLabelKey         = "storage.deckhouse.io/managed-by"
-	CephStorageClassManagedLabelValue       = "ceph-storage-class-controller"
+
+	// CephStorageClassManagedLabelKey/Value is the managed-by label that
+	// releases before the shared engine wrote on the VolumeSnapshotClasses
+	// they created. The key matches storageclass.ManagedByLabel; only the
+	// value is legacy.
+	CephStorageClassManagedLabelKey   = "storage.deckhouse.io/managed-by"
+	CephStorageClassManagedLabelValue = "ceph-storage-class-controller"
 )
 
-var (
-	allowedProvisioners = []string{CephStorageClassRBDProvisioner, CephStorageClassCephFSProvisioner}
-)
+// inUseRequeueInterval is used instead of cfg.RequeueStorageClassInterval when
+// a pass was blocked by inuse.Error: the dependents it reports (PVs, PVCs,
+// VolumeAttachments, VolumeSnapshotContents) change far less often than a
+// StorageClass's own reconcile cadence calls for, so retrying immediately at
+// the configured interval would mostly repeat the same expensive, paginated
+// cluster-wide scan for nothing.
+const inUseRequeueInterval = time.Minute
+
+// requeueAfterForStorageClass picks the delay before retrying a StorageClass
+// reconcile pass that asked for a requeue. inuse.Error gets the longer,
+// fixed inUseRequeueInterval regardless of cfg; any other reason for a
+// requeue keeps the module's configured interval.
+func requeueAfterForStorageClass(cfg config.Options, err error) time.Duration {
+	if inuse.IsInUse(err) {
+		return inUseRequeueInterval
+	}
+	return cfg.RequeueStorageClassInterval * time.Second
+}
 
 func RunCephStorageClassWatcherController(
 	mgr manager.Manager,
@@ -70,7 +90,7 @@ func RunCephStorageClassWatcherController(
 	log logger.Logger,
 ) (controller.Controller, error) {
 	cl := mgr.GetClient()
-	mapper := mgr.GetRESTMapper()
+	reader := mgr.GetAPIReader()
 	recorder := mgr.GetEventRecorder(CephStorageClassCtrlName)
 
 	reconcileLog := log.Named("reconcile")
@@ -92,28 +112,7 @@ func RunCephStorageClassWatcherController(
 				return reconcile.Result{}, nil
 			}
 
-			scList := &v1.StorageClassList{}
-			err = cl.List(ctx, scList)
-			if err != nil {
-				log.Error("unable to list Storage Classes", logger.Err(err))
-				return reconcile.Result{}, err
-			}
-
-			// A nil list tells RunStorageClassEventReconcile that the VolumeSnapshotClass
-			// CRD is absent and the whole snapshot leg has to be skipped.
-			var vsClassList *snapshotv1.VolumeSnapshotClassList
-			if VolumeSnapshotClassCRDExists(mapper, log) {
-				vsClassList = &snapshotv1.VolumeSnapshotClassList{}
-				err := cl.List(ctx, vsClassList)
-				if err != nil {
-					log.Error("unable to list VolumeSnapshot Classes", logger.Err(err))
-					return reconcile.Result{}, err
-				}
-			} else {
-				log.Info("the VolumeSnapshotClass CRD is not registered in the cluster, skipping VolumeSnapshotClass reconciliation")
-			}
-
-			shouldRequeue, msg, err := RunStorageClassEventReconcile(ctx, cl, log, scList, vsClassList, cephSC, cfg.ControllerNamespace, cfg.StorageClassLabelIgnoredPrefixes)
+			shouldRequeue, msg, err := RunStorageClassEventReconcile(ctx, cl, reader, log, cephSC, cfg.ControllerNamespace, cfg.StorageClassLabelIgnoredPrefixes)
 			log.Info(fmt.Sprintf("CephStorageClass %s has been reconciled with message: %s", cephSC.Name, msg))
 			if err != nil {
 				log.Error(fmt.Sprintf("an error occurred while reconciles the CephStorageClass, name: %s", cephSC.Name), logger.Err(err))
@@ -142,9 +141,7 @@ func RunCephStorageClassWatcherController(
 
 			if shouldRequeue {
 				log.Warn(fmt.Sprintf("reconciler will requeue the request, name: %s", request.Name))
-				return reconcile.Result{
-					RequeueAfter: cfg.RequeueStorageClassInterval * time.Second,
-				}, nil
+				return reconcile.Result{RequeueAfter: requeueAfterForStorageClass(cfg, err)}, nil
 			}
 
 			log.Info(fmt.Sprintf("ends Reconcile for the CephStorageClass %q", request.Name))
@@ -230,34 +227,75 @@ func cephClusterConnectionClassHandler(cl client.Client, log logger.Logger) hand
 	}
 }
 
-func RunStorageClassEventReconcile(ctx context.Context, cl client.Client, log logger.Logger, scList *v1.StorageClassList, vsClassList *snapshotv1.VolumeSnapshotClassList, cephSC *v1alpha1.CephStorageClass, controllerNamespace string, ignoredLabelPrefixes []string) (bool, string, error) {
+// shouldEnqueueCephStorageClassUpdate reports whether an update of a
+// CephStorageClass can change the StorageClass built from it, and so has to
+// reach the reconciler.
+//
+// The annotations belong in this list. The share of the filesystem a class asks
+// to keep for the superuser is read from them (fsreserve.AnnotationKey) and
+// lands in the StorageClass parameters, so putting that annotation on a class
+// that already exists - or taking it off - is a change like any other. While
+// only the spec and the labels were compared here, such an edit was dropped
+// before it ever reached the reconciler, and the value made it into the
+// parameters only if something else happened to touch the spec or the labels
+// afterwards.
+//
+// Comparing the whole annotation map rather than the one key costs an
+// occasional reconcile that finds nothing to do - the reconciler rebuilds the
+// StorageClass and acts only on a real diff - and keeps the next parameter read
+// from an annotation from having to remember this place.
+func shouldEnqueueCephStorageClassUpdate(oldCephSC, newCephSC *v1alpha1.CephStorageClass) bool {
+	if newCephSC.DeletionTimestamp != nil {
+		return true
+	}
+
+	return oldCephSC.Generation != newCephSC.Generation ||
+		!cmp.Equal(oldCephSC.Spec, newCephSC.Spec) ||
+		!cmp.Equal(oldCephSC.Labels, newCephSC.Labels) ||
+		!cmp.Equal(oldCephSC.Annotations, newCephSC.Annotations)
+}
+
+func storageClassEngineOptions(reader client.Reader) storageclass.Options {
+	return storageclass.Options{
+		ManagedBy:      StorageClassManagedByValue,
+		Finalizer:      CephStorageClassControllerFinalizerName,
+		UncachedReader: reader,
+	}
+}
+
+// RunStorageClassEventReconcile reconciles the StorageClass and, if the
+// VolumeSnapshotClass CRD is registered, the VolumeSnapshotClass of one
+// CephStorageClass. reader must be an uncached, cluster-wide reader (for
+// example mgr.GetAPIReader()): it is required to list the PersistentVolumes
+// and PersistentVolumeClaims a StorageClass delete/recreate must not disturb,
+// and to confirm deletions that a namespace-scoped manager cache cannot see.
+func RunStorageClassEventReconcile(ctx context.Context, cl client.Client, reader client.Reader, log logger.Logger, cephSC *v1alpha1.CephStorageClass, controllerNamespace string, ignoredLabelPrefixes []string) (bool, string, error) {
 	log.Debug(fmt.Sprintf("starts reconciliataion of CephStorageClass, name: %s", cephSC.Name))
 
+	opts := storageClassEngineOptions(reader)
 	if cephSC.DeletionTimestamp != nil {
 		log.Debug(fmt.Sprintf("CephStorageClass %s is being deleted", cephSC.Name))
-		shouldRequeue, msg, err := reconcileStorageClassDeleteFunc(ctx, cl, log, scList, cephSC)
+
+		shouldRequeue, msg, err := reconcileVolumeSnapshotClassDeleteFunc(ctx, cl, reader, cephSC)
+		log.Debug(fmt.Sprintf("ends reconciliataion of VolumeSnapshotClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
+		if err != nil || shouldRequeue {
+			return shouldRequeue, msg, err
+		}
+
+		outcome, err := storageclass.Delete(ctx, cl, reader, cephSC.Name, opts)
+		shouldRequeue, msg, err = engineResult("StorageClass", cephSC.Name, outcome, err)
 		log.Debug(fmt.Sprintf("ends reconciliataion of StorageClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
 		if err != nil || shouldRequeue {
 			return shouldRequeue, msg, err
 		}
 
-		if vsClassList != nil {
-			oldVSClass := findVSClass(vsClassList, cephSC.Name)
-			shouldRequeue, err = reconcileVolumeSnapshotClassDeleteFunc(ctx, cl, log, oldVSClass, cephSC)
-			log.Debug(fmt.Sprintf("ends reconciliataion of VolumeSnapshotClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
-			if err != nil || shouldRequeue {
-				return shouldRequeue, "", err
-			}
-		}
-
 		log.Debug(fmt.Sprintf("removing finalizer %s from the CephStorageClass %s", CephStorageClassControllerFinalizerName, cephSC.Name))
-		err = removeFinalizerIfExists(ctx, cl, cephSC, CephStorageClassControllerFinalizerName)
-		if err != nil {
+		if err := removeFinalizerIfExists(ctx, cl, cephSC, CephStorageClassControllerFinalizerName); err != nil {
 			err = fmt.Errorf("[RunStorageClassEventReconcile] unable to remove a finalizer %s from the CephStorageClass %s: %w", CephStorageClassControllerFinalizerName, cephSC.Name, err)
 			return true, err.Error(), err
 		}
 
-		return shouldRequeue, msg, err
+		return false, "", nil
 	}
 
 	valid, msg := validateCephStorageClassSpec(cephSC)
@@ -284,55 +322,32 @@ func RunStorageClassEventReconcile(ctx context.Context, cl client.Client, log lo
 		return true, err.Error(), err
 	}
 
-	reconcileTypeForStorageClass, err := IdentifyReconcileFuncForStorageClass(log, scList, cephSC, controllerNamespace, clusterID, ignoredLabelPrefixes)
+	desired, err := ConfigureStorageClass(cephSC, controllerNamespace, clusterID, ignoredLabelPrefixes)
 	if err != nil {
-		err = fmt.Errorf("[RunStorageClassEventReconcile] error occurred while identifying the reconcile function for StorageClass %s: %w", cephSC.Name, err)
-		return true, err.Error(), err
+		err = fmt.Errorf("[RunStorageClassEventReconcile] unable to configure a Storage Class for the CephStorageClass %s: %w", cephSC.Name, err)
+		return false, err.Error(), err
 	}
-
-	shouldRequeue := false
-	log.Debug(fmt.Sprintf("successfully identified the reconcile type for StorageClass %s: %s", cephSC.Name, reconcileTypeForStorageClass))
-	switch reconcileTypeForStorageClass {
-	case internal.CreateReconcile:
-		shouldRequeue, msg, err = reconcileStorageClassCreateFunc(ctx, cl, log, scList, cephSC, controllerNamespace, clusterID, ignoredLabelPrefixes)
-	case internal.UpdateReconcile:
-		shouldRequeue, msg, err = reconcileStorageClassUpdateFunc(ctx, cl, log, scList, cephSC, controllerNamespace, clusterID, ignoredLabelPrefixes)
-	default:
-		log.Debug(fmt.Sprintf("StorageClass for CephStorageClass %s should not be reconciled", cephSC.Name))
-		msg = "Successfully reconciled"
-	}
+	outcome, err := storageclass.Reconcile(ctx, cl, desired, opts)
+	shouldRequeue, msg, err := engineResult("StorageClass", cephSC.Name, outcome, err)
 	log.Debug(fmt.Sprintf("ends reconciliataion of StorageClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
-
 	if err != nil || shouldRequeue {
 		return shouldRequeue, msg, err
 	}
 
-	if vsClassList == nil {
-		log.Debug(fmt.Sprintf("the VolumeSnapshotClass CRD is absent, skipping the VolumeSnapshotClass for the CephStorageClass %q", cephSC.Name))
-	} else {
-		reconcileTypeForVSClass, oldVSClass, newVSClass := IdentifyReconcileFuncForVSClass(log, vsClassList, cephSC, clusterID, controllerNamespace)
-
-		log.Debug(fmt.Sprintf("reconcile operation for VolumeSnapshotClass %q: %q", cephSC.Name, reconcileTypeForVSClass))
-		switch reconcileTypeForVSClass {
-		case internal.CreateReconcile:
-			shouldRequeue, err = reconcileVolumeSnapshotClassCreateFunc(ctx, cl, log, newVSClass)
-		case internal.UpdateReconcile:
-			shouldRequeue, err = reconcileVolumeSnapshotClassUpdateFunc(ctx, cl, log, oldVSClass, newVSClass)
-		default:
-			log.Debug(fmt.Sprintf("VolumeSnapshotClass %q should not be reconciled", cephSC.Name))
-		}
-
-		log.Debug(fmt.Sprintf("ends reconciliataion of VolumeSnapshotClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
-		if err != nil || shouldRequeue {
-			return shouldRequeue, msg, err
-		}
+	// The VolumeSnapshotClass is reconciled after the StorageClass so that a
+	// class that exists is always one whose snapshots can be taken.
+	shouldRequeue, msg, err = reconcileVolumeSnapshotClass(ctx, cl, cephSC, clusterID, controllerNamespace)
+	log.Debug(fmt.Sprintf("ends reconciliataion of VolumeSnapshotClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
+	if err != nil || shouldRequeue {
+		return shouldRequeue, msg, err
 	}
+
+	log.Debug(fmt.Sprintf("finish all reconciliations for CephStorageClass %q.", cephSC.Name))
 
 	if err := connectionNotReady(clusterConnection); err != nil {
 		log.Info(fmt.Sprintf("CephStorageClass %s waits for its connection: %s", cephSC.Name, err))
 		return false, err.Error(), err
 	}
 
-	log.Debug(fmt.Sprintf("finish all reconciliations for CephStorageClass %q.", cephSC.Name))
 	return false, msg, nil
 }

@@ -27,7 +27,9 @@ import (
 	v1 "k8s.io/api/apps/v1"
 	sv1 "k8s.io/api/storage/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -58,8 +60,20 @@ func NewFakeClient() client.Client {
 		}
 	}
 
+	// The snapshotclass engine discovers the VolumeSnapshotClass API through
+	// the client's RESTMapper, not through the scheme: a fake client without
+	// one configured reports every optional API as absent, which would skip
+	// VolumeSnapshotClass reconciliation in every test below, silently.
+	snapshotGV := schema.GroupVersion{Group: snapshotv1.GroupName, Version: snapshotv1.SchemeGroupVersion.Version}
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{snapshotGV})
+	mapper.Add(snapshotGV.WithKind("VolumeSnapshotClass"), meta.RESTScopeRoot)
+	mapper.Add(snapshotGV.WithKind("VolumeSnapshotContent"), meta.RESTScopeRoot)
+
 	// See https://github.com/kubernetes-sigs/controller-runtime/issues/2362#issuecomment-1837270195
-	builder := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.CephStorageClass{}, &v1alpha1.CephClusterConnection{}, &v1alpha1.CephClusterAuthentication{})
+	builder := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithRESTMapper(mapper).
+		WithStatusSubresource(&v1alpha1.CephStorageClass{}, &v1alpha1.CephClusterConnection{}, &v1alpha1.CephClusterAuthentication{})
 
 	cl := builder.Build()
 	return cl
