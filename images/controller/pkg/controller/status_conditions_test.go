@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
@@ -86,7 +87,7 @@ func TestEveryDeclaredConditionTypeIsWritten(t *testing.T) {
 		cc.Name = "cc"
 		cl := newStatusTestClient(t, cc)
 
-		if err := updateCephClusterConnectionStatus(ctx, cl, nil, cc, nil, "created", clusterConfigConflictCondition(cc.Generation, "")); err != nil {
+		if err := updateCephClusterConnectionStatus(ctx, cl, nil, cc, nil, "created", passedProbe, clusterConfigConflictCondition(cc.Generation, "")); err != nil {
 			t.Fatalf("updating status: %v", err)
 		}
 
@@ -375,7 +376,7 @@ func TestUpdateCephClusterConnectionStatus(t *testing.T) {
 	}
 	cl := newStatusTestClient(t, cc)
 
-	if err := updateCephClusterConnectionStatus(context.Background(), cl, nil, cc, nil, "Successfully reconciled"); err != nil {
+	if err := updateCephClusterConnectionStatus(context.Background(), cl, nil, cc, nil, "Successfully reconciled", passedProbe); err != nil {
 		t.Fatalf("updateCephClusterConnectionStatus: %v", err)
 	}
 
@@ -483,7 +484,7 @@ func TestUpdateStatus_ReportsNotFoundForAGoneObject(t *testing.T) {
 
 	t.Run("CephClusterConnection", func(t *testing.T) {
 		gone := &storagev1alpha1.CephClusterConnection{ObjectMeta: metav1.ObjectMeta{Name: "cc-1"}}
-		if err := updateCephClusterConnectionStatus(ctx, cl, nil, gone, nil, "ok"); !k8serr.IsNotFound(err) {
+		if err := updateCephClusterConnectionStatus(ctx, cl, nil, gone, nil, "ok", passedProbe); !k8serr.IsNotFound(err) {
 			t.Fatalf("err = %v, want a NotFound", err)
 		}
 	})
@@ -543,11 +544,15 @@ func TestStatusWritersRecordReadyTransitions(t *testing.T) {
 		rec := events.NewFakeRecorder(10)
 
 		for _, s := range steps {
-			if err := updateCephClusterConnectionStatus(ctx, cl, rec, cc, s.err, "ok"); err != nil {
+			if err := updateCephClusterConnectionStatus(ctx, cl, rec, cc, s.err, "ok", passedProbe); err != nil {
 				t.Fatalf("%s: updating status: %v", s.name, err)
 			}
-			if got := drainEvents(rec); !slices.Equal(got, s.want) {
-				t.Errorf("%s: Events = %q, want %q", s.name, got, s.want)
+			want := slices.Clone(s.want)
+			for i := range want {
+				want[i] = strings.Replace(want[i], "ReconcileFailed ", "ReconcileFailed "+conditions.TypeConfigApplied+": ", 1)
+			}
+			if got := drainEvents(rec); !slices.Equal(got, want) {
+				t.Errorf("%s: Events = %q, want %q", s.name, got, want)
 			}
 		}
 	})
@@ -563,14 +568,14 @@ func TestCephClusterConnectionRecordsAHeldDeletion(t *testing.T) {
 	cl := newStatusTestClient(t, cc)
 	rec := events.NewFakeRecorder(10)
 
-	if err := updateCephClusterConnectionStatus(ctx, cl, rec, cc, nil, "ok"); err != nil {
+	if err := updateCephClusterConnectionStatus(ctx, cl, rec, cc, nil, "ok", passedProbe); err != nil {
 		t.Fatalf("updating status: %v", err)
 	}
 	drainEvents(rec)
 
 	inUse := &secretInUseError{message: "2 PersistentVolumes still use the secret", volumesHold: true}
 	conflict := clusterConfigConflictCondition(cc.Generation, "config.json has one entry for the cluster")
-	if err := updateCephClusterConnectionStatus(ctx, cl, rec, cc, inUse, "", conflict); err != nil {
+	if err := updateCephClusterConnectionStatus(ctx, cl, rec, cc, inUse, "", passedProbe, conflict); err != nil {
 		t.Fatalf("updating status: %v", err)
 	}
 
@@ -579,3 +584,5 @@ func TestCephClusterConnectionRecordsAHeldDeletion(t *testing.T) {
 		t.Errorf("Events = %q, want %q", got, want)
 	}
 }
+
+var passedProbe = backendStatus{probed: true, fsid: "2f6c5e0a-1b52-4a0f-9a8e-0d3c1c6f7b11", wait: conditions.DefaultProbeInterval}

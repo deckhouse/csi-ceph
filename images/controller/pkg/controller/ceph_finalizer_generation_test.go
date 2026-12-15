@@ -147,7 +147,7 @@ func reconcileCephConnectionAndPublish(t *testing.T, cl client.Client, name stri
 	if err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
-	if err := updateCephClusterConnectionStatus(ctx, cl, nil, cc, nil, msg); err != nil {
+	if err := updateCephClusterConnectionStatus(ctx, cl, nil, cc, nil, msg, passedProbe); err != nil {
 		t.Fatalf("updating status: %v", err)
 	}
 }

@@ -204,7 +204,7 @@ func cephClusterConnectionClassHandler(cl client.Client, log logger.Logger) hand
 			return
 		}
 		for _, sc := range classes.Items {
-			if sc.Spec.ClusterConnectionName == cc.Name {
+			if sc.Spec.ConnectionName() == cc.Name {
 				q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Name: sc.Name}})
 			}
 		}

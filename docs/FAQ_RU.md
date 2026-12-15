@@ -218,6 +218,8 @@ d8 k get d8-storage-classes
 d8 k get cephclusterconnection <имя> -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
 ```
 
+`Ready` подключения складывается из двух условий-этапов: `ConfigApplied` (секрет и запись CSI ConfigMap записаны) и `BackendReady` — результата последней проверки мониторов, он виден в колонке `BACKEND`. Проверка подключается к мониторам из `spec.monitors` пользователем `spec.userID` с ключом `spec.userKey` и выполняет один запрос только для чтения, `ceph fsid`, поэтому ловит и пользователя, чей ключ принят, но mon caps которого не разрешают чтение. Контроллер проверяет каждое подключение раз в 5 минут и после изменения его спецификации, не чаще раза в минуту. Он держит одно соединение с Ceph-кластером на каждый `CephClusterConnection`, общее с чтением места в пулах и проверкой наблюдателей RBD-образов, поэтому проверка обычно использует его и входит в кластер, только если соединения нет. Пока изменённая спецификация не проверена, `BackendReady` и `Ready` равны `Unknown` с причиной `Pending`. Неудачная проверка не затрагивает существующие тома и не мешает согласованию классов: они ждут подключение с причиной `WaitingForDependency`. Проверка обращается только к мониторам: OSD, менеджеры и серверы метаданных не проверяются.
+
 То же контроллер отдаёт метрикой `csi_ceph_resource_ready`. Если `Ready` ресурса не равно `True` 15 минут, срабатывает алерт `D8CsiCephStorageConnectionNotReady` или `D8CsiCephStorageClassNotReady` со ссылкой на этот раздел.
 
 | Ресурс | Причина | Что означает | Что делать |
@@ -225,9 +227,13 @@ d8 k get cephclusterconnection <имя> -o jsonpath='{.status.conditions[?(@.typ
 | Подключение, класс | `Reconciled` | `Ready=True`. Секрет и запись CSI ConfigMap подключения записаны; StorageClass и VolumeSnapshotClass класса совпадают со спецификацией. | Ничего. |
 | Подключение, класс | `Pending` | Контроллер ещё не вынес вердикт. | Новый ресурс проходит это состояние за минуты. Если оно не проходит, проверьте, что под контроллера в пространстве имён `d8-csi-ceph` запущен. |
 | Подключение | `PersistentVolumesExist`, `VolumeSnapshotContentsExist` | Подключение удаляется и ждёт PersistentVolume или VolumeSnapshotContent, которым ещё нужен его секрет; сообщение их называет. | См. раздел [Почему не удаляется CephClusterConnection?](#почему-не-удаляется-cephclusterconnection) Алерты по этим причинам не срабатывают. |
+| Подключение | `Unreachable` | Мониторы недоступны или истёк тайм-аут проверки. При неверном `userKey` библиотека librados может вернуть `ETIMEDOUT` (`ret=-110, Connection timed out`) вместо явного отказа в аутентификации. | Проверьте `spec.monitors` и доступность мониторов по портам 6789 и 3300 для пода `controller` модуля, см. [сетевые требования](/modules/csi-ceph/#сетевые-требования). Если мониторы доступны, сравните `userKey` с выводом `ceph auth get-key client.<userID>`. |
+| Подключение | `AuthenticationFailed` | Мониторы ответили и отказали пользователю: неверный `userKey`, неизвестный `userID` или mon caps, которые не разрешают чтение (в сообщении `rados: ret=-1, Operation not permitted` или `ret=-13, Permission denied`). | Сравните ключ с `ceph auth get-key client.<userID>`, а caps — с [примерами](#разрешения-caps-для-пользователей-в-ceph). |
 | Подключение | `ReconcileFailed` | Контроллер не смог записать секрет или запись CSI ConfigMap подключения. | Ошибка — в сообщении и в логе контроллера: `d8 k -n d8-csi-ceph logs deploy/controller -c controller`. |
-| Класс | `WaitingForDependency` | Подключения из `spec.clusterConnectionName` нет или оно не `Ready`. В сообщении — имя подключения и его причина. Пока подключение существует, StorageClass и VolumeSnapshotClass всё равно создаются и обновляются. | Сначала исправьте подключение: его собственная причина и алерт называют источник проблемы. Класс станет `Ready=True`, как только подключение станет `Ready=True`. |
+| Класс | `WaitingForDependency` | Подключения из `spec.storageConnectionName` (или `spec.clusterConnectionName`) нет или оно не `Ready`. В сообщении — имя подключения и его причина. Пока подключение существует, StorageClass и VolumeSnapshotClass всё равно создаются и обновляются. | Сначала исправьте подключение: его собственная причина и алерт называют источник проблемы. Класс станет `Ready=True`, как только подключение станет `Ready=True`. |
 | Класс | `ReconcileFailed` | Не удалось создать или обновить StorageClass или VolumeSnapshotClass: StorageClass с тем же именем не управляется модулем или запрос к API завершился ошибкой. | Прочитайте сообщение. Уберите мешающий StorageClass. |
+
+`CephStorageClass` публикует ещё условие `DeprecatedFieldsInUse`. Оно `True`, если в спецификации класса заполнено поле, которое заменено другим: `clusterConnectionName` (причина `ClusterConnectionNameDeprecated`, используйте `storageConnectionName`) или `clusterAuthenticationName` (причина `ClusterAuthenticationNameDeprecated`, поле не используется). На `Ready` оно не влияет. Чтобы перейти на новое поле, замените `clusterConnectionName` на `storageConnectionName` с тем же значением одним изменением: подключение класса менять нельзя, а заполнить оба поля сразу не позволяет проверка API.
 
 ## Почему не удаляется CephClusterConnection?
 
@@ -386,7 +392,7 @@ d8 k get events -A --field-selector reason=RBDImageNotWatched
 
 Ошибка с текстом `already exists` не означает, что том уже создан. Пока порт закрыт, перезапуск драйвера не помогает. После открытия порта тома создаются и монтируются без перезапуска чего-либо, в течение двух минут.
 
-Условие `Ready` у `CephClusterConnection` и `CephStorageClass` остаётся `True`, потому что доступность Ceph оно не проверяет. Если OSD недоступны поду `controller` модуля, в его логе появляется `unable to read the space of the RBD pools` с `Connection timed out`.
+Условие `Ready` у `CephClusterConnection` и `CephStorageClass` остаётся `True`, потому что контроллер проверяет только мониторы. Если OSD недоступны поду `controller` модуля, в его логе появляется `unable to read the space of the RBD pools` с `Connection timed out`.
 
 Чтобы найти закрытый порт:
 

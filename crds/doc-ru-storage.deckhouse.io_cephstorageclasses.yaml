@@ -10,12 +10,16 @@ spec:
               description: |
                 Определяет конфигурацию StorageClass.
               properties:
+                storageConnectionName:
+                  description: |
+                    Имя ресурса CephClusterConnection. Заменяет `clusterConnectionName`; задайте только одно из двух полей.
+                    Подключение класса изменить нельзя, но его можно перенести из `clusterConnectionName` в `storageConnectionName` с тем же значением.
                 clusterConnectionName:
                   description: |
-                    Имя ресурса CephClusterConnection.
+                    Имя ресурса CephClusterConnection. Прежнее имя поля `storageConnectionName`: оно продолжает работать, в новых манифестах задавайте `storageConnectionName`. Задайте только одно из двух полей. Пока поле задано, класс публикует условие `DeprecatedFieldsInUse`.
                 clusterAuthenticationName:
                   description: |
-                    Имя ресурса CephClusterAuthentication.
+                    Устарело и не используется: пользователь и ключ Ceph берутся из CephClusterConnection. Пока поле задано, класс публикует условие `DeprecatedFieldsInUse`.
                 reclaimPolicy:
                   description: |
                     Режим поведения при удалении PVC. Возможные значения:
@@ -60,14 +64,17 @@ spec:
                     изменение спецификации, и условия ниже описывают предыдущее состояние.
                 conditions:
                   description: |
-                    Последние наблюдения состояния ресурса. Тип условия: `Ready`.
+                    Последние наблюдения состояния ресурса. Типы условий: `Ready`, `DeprecatedFieldsInUse`.
                   items:
                     properties:
                       type:
                         description: |
                           Тип условия. `Ready` принимает значение `True`, когда StorageClass
-                          и VolumeSnapshotClass созданы, и `False` — если проход reconcile завершился
-                          ошибкой. Пока контроллер не обработал ресурс в первый раз, условие
+                          и VolumeSnapshotClass созданы и подключение `Ready`, и `False` — если проход
+                          reconcile завершился ошибкой или подключение не `Ready`. `DeprecatedFieldsInUse`
+                          равно `True`, пока в спецификации задано `clusterConnectionName` или
+                          `clusterAuthenticationName`; сообщение называет поля и что сделать. На `Ready`
+                          оно не влияет. Пока контроллер не обработал ресурс в первый раз, условие
                           отсутствует.
                       status:
                         description: |

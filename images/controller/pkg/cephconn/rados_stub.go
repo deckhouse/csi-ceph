@@ -18,7 +18,10 @@ limitations under the License.
 
 package cephconn
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 type Conns = Pool[struct{}]
 
@@ -28,4 +31,12 @@ func NewConns(bool) *Conns {
 			return struct{}{}, errors.New("the controller is built without the Ceph client: build it with the cephclient tag")
 		},
 	}
+}
+
+type MonitorProbe struct {
+	Conns *Conns
+}
+
+func (p MonitorProbe) Probe(ctx context.Context, creds Credentials) (string, error) {
+	return "", p.Conns.Do(ctx, creds, func(struct{}) error { return nil })
 }

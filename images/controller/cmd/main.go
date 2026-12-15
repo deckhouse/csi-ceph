@@ -133,19 +133,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err = controller.RunCephClusterConnectionWatcherController(mgr, *cfgParams, baseLog.Named(controller.CephClusterConnectionCtrlName)); err != nil {
+	cephConns := cephconn.NewConns(cfgParams.MsCrcData)
+	if err = mgr.Add(cephConns); err != nil {
+		log.Error("unable to add the Ceph connection pool", logger.Err(err))
+		os.Exit(1)
+	}
+
+	if _, err = controller.RunCephClusterConnectionWatcherController(mgr, *cfgParams, controller.NewBackendProber(cephConns), baseLog.Named(controller.CephClusterConnectionCtrlName)); err != nil {
 		log.Error("unable to run the controller", logger.Err(err), slog.String("controller", controller.CephClusterConnectionCtrlName))
 		os.Exit(1)
 	}
 
 	if _, err = controller.RunCephClusterAuthenticationWatcherController(mgr, *cfgParams, baseLog.Named(controller.CephClusterAuthenticationCtrlName)); err != nil {
 		log.Error("unable to run the controller", logger.Err(err), slog.String("controller", controller.CephClusterAuthenticationCtrlName))
-		os.Exit(1)
-	}
-
-	cephConns := cephconn.NewConns(cfgParams.MsCrcData)
-	if err = mgr.Add(cephConns); err != nil {
-		log.Error("unable to add the Ceph connection pool", logger.Err(err))
 		os.Exit(1)
 	}
 

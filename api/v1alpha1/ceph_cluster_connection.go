@@ -28,6 +28,7 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:metadata:labels={"heritage=deckhouse","module=csi-ceph","backup.deckhouse.io/cluster-config=true"}
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
+// +kubebuilder:printcolumn:name="Backend",type="string",JSONPath=".status.conditions[?(@.type==\"BackendReady\")].status"
 // +kubebuilder:printcolumn:name="Reason",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].reason"
 // +kubebuilder:printcolumn:name="Address",type="string",JSONPath=".spec.monitors"
 // +kubebuilder:printcolumn:name="Phase",type="string",JSONPath=".status.phase",priority=1
@@ -103,12 +104,12 @@ type CephClusterConnectionStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// The latest observations of the resource state. Condition type: `Ready`.
+	// The latest observations of the resource state. Condition types: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
 	// +crd-enricher:unset:items.description
-	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the secret and the CSI ConfigMap entry\nare in place and `False` when a reconcile pass failed. The condition is\nabsent until the controller has processed the resource for the first time."
+	// +crd-enricher:raw:items.properties.type.description="Condition type. `ConfigApplied` is `True` once the Secret and the CSI ConfigMap entry of the\nconnection are in place. `BackendReady` is `True` when the monitors in `spec.monitors` accepted the\nkey of `spec.userID` and answered a read-only request on the last probe, and `False` with the\nreason `Unreachable` or `AuthenticationFailed` when they did not; the controller probes every 5\nminutes and after a change of the spec, at most once a minute. `Ready` is `True` when both are\n`True`, and otherwise carries the reason of the first that is not; while the connection is being\ndeleted it is `False` with `PersistentVolumesExist` or `VolumeSnapshotContentsExist` as long as\nvolumes or snapshots need its Secret. `ClusterConfigConflict` is `True` when some volumes of the\nconnection need another user or subvolume group than the config.json entry of the cluster holds;\nit does not affect `Ready`. The condition is absent until the controller has processed the\nresource for the first time."
 	// +crd-enricher:raw:items.properties.status.description=Current status of the condition.
 	// +crd-enricher:raw:items.properties.observedGeneration.description=The value of `metadata.generation` this condition was set against.
 	// +crd-enricher:raw:items.properties.lastTransitionTime.description="Timestamp of the last status transition for this condition. It is not bumped\nwhen only the reason or the message changes."

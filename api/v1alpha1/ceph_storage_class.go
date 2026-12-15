@@ -40,7 +40,7 @@ var (
 // +kubebuilder:metadata:labels={"heritage=deckhouse","module=csi-ceph","backup.deckhouse.io/cluster-config=true"}
 // +kubebuilder:printcolumn:name="Ready",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].status"
 // +kubebuilder:printcolumn:name="Reason",type="string",JSONPath=".status.conditions[?(@.type==\"Ready\")].reason"
-// +kubebuilder:printcolumn:name="Connection",type="string",JSONPath=".spec.clusterConnectionName"
+// +kubebuilder:printcolumn:name="Connection",type="string",JSONPath=".spec['storageConnectionName','clusterConnectionName']"
 // +kubebuilder:printcolumn:name="Pool",type="string",JSONPath=".spec.rbd.pool"
 // +kubebuilder:printcolumn:name="Free on disk",type="string",JSONPath=".status.capacity.freeOnDisk",priority=1
 // +kubebuilder:printcolumn:name="Phase",type="string",JSONPath=".status.phase",priority=1
@@ -71,13 +71,26 @@ type CephStorageClassList struct {
 // +kubebuilder:validation:XValidation:rule=`self.type != "CephFS" || !has(self.rbd) || !has(self.rbd.pool) || self.rbd.pool == ""`,message="Field 'rbd' is forbidden for 'CephFS' type."
 // +kubebuilder:validation:XValidation:rule=`self.type != "RBD" || (has(self.rbd) && has(self.rbd.pool) && self.rbd.pool != "")`,message="Field 'rbd.pool' is required for 'RBD' type."
 // +kubebuilder:validation:XValidation:rule=`self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.fsName) || self.cephFS.fsName == ""`,message="Field 'cephFS' is forbidden for 'RBD' type."
+// +kubebuilder:validation:XValidation:rule=`has(self.storageConnectionName) || has(self.clusterConnectionName)`,message="Field 'storageConnectionName' is required."
+// +kubebuilder:validation:XValidation:rule=`!(has(self.storageConnectionName) && has(self.clusterConnectionName))`,message="Set the connection either in 'storageConnectionName' or in 'clusterConnectionName', not in both."
+// +kubebuilder:validation:XValidation:rule=`(has(self.storageConnectionName) ? self.storageConnectionName : (has(self.clusterConnectionName) ? self.clusterConnectionName : "")) == (has(oldSelf.storageConnectionName) ? oldSelf.storageConnectionName : (has(oldSelf.clusterConnectionName) ? oldSelf.clusterConnectionName : ""))`,message="The connection is immutable: 'storageConnectionName' or 'clusterConnectionName' must keep its value."
 type CephStorageClassSpec struct {
-	// Name of the CephClusterConnection custom resource.
+	// Name of the CephClusterConnection custom resource. Replaces `clusterConnectionName`; set only one of the two.
+	// The connection is immutable, but a class may move it from `clusterConnectionName` to `storageConnectionName`
+	// with the same value.
+	// +optional
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable."
-	ClusterConnectionName string `json:"clusterConnectionName"`
+	StorageConnectionName string `json:"storageConnectionName,omitempty"`
 
-	// Name of the CephClusterAuthentication custom resource.
+	// Name of the CephClusterConnection custom resource. The former name of `storageConnectionName`: it keeps
+	// working, new manifests set `storageConnectionName`. Set only one of the two. While it is set, the class reports
+	// the `DeprecatedFieldsInUse` condition.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	ClusterConnectionName string `json:"clusterConnectionName,omitempty"`
+
+	// Deprecated and ignored: the Ceph user and key come from the CephClusterConnection. While it is set, the class
+	// reports the `DeprecatedFieldsInUse` condition.
 	// +kubebuilder:validation:MinLength=1
 	ClusterAuthenticationName string `json:"clusterAuthenticationName,omitempty"`
 
@@ -140,12 +153,12 @@ type CephStorageClassStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// The latest observations of the resource state. Condition type: `Ready`.
+	// The latest observations of the resource state. Condition types: `Ready`, `DeprecatedFieldsInUse`.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
 	// +crd-enricher:unset:items.description
-	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the StorageClass and the\nVolumeSnapshotClass are in place and `False` when a reconcile pass failed.\nThe condition is absent until the controller has processed the resource for\nthe first time."
+	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the StorageClass and the\nVolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile\npass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the spec\nsets `clusterConnectionName` or `clusterAuthenticationName`, the message names them and what to\ndo; it does not affect `Ready`. The condition is absent until the controller has processed the\nresource for the first time."
 	// +crd-enricher:raw:items.properties.status.description=Current status of the condition.
 	// +crd-enricher:raw:items.properties.observedGeneration.description=The value of `metadata.generation` this condition was set against.
 	// +crd-enricher:raw:items.properties.lastTransitionTime.description="Timestamp of the last status transition for this condition. It is not bumped\nwhen only the reason or the message changes."
@@ -183,4 +196,11 @@ type CephStorageClassCapacity struct {
 	// `capacity` is written only after the trash was listed, so an absent field means zero images.
 	// +optional
 	ImagesInTrash int32 `json:"imagesInTrash,omitempty"`
+}
+
+func (spec CephStorageClassSpec) ConnectionName() string {
+	if spec.StorageConnectionName != "" {
+		return spec.StorageConnectionName
+	}
+	return spec.ClusterConnectionName
 }

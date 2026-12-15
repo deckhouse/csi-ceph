@@ -17,6 +17,11 @@ package crdtests
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,11 +29,25 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/sds-common-lib/capacity"
 )
+
+const (
+	connectionRequiredRule  = "Field 'storageConnectionName' is required."
+	connectionSynonymRule   = "Set the connection either in 'storageConnectionName' or in 'clusterConnectionName', not in both."
+	connectionImmutableRule = "The connection is immutable: 'storageConnectionName' or 'clusterConnectionName' must keep its value."
+)
+
+func storageConnectionClass(name string) *v1alpha1.CephStorageClass {
+	csc := rbdClass(name)
+	csc.Spec.ClusterConnectionName = ""
+	csc.Spec.StorageConnectionName = "ceph"
+	return csc
+}
 
 func rbdClass(name string) *v1alpha1.CephStorageClass {
 	return &v1alpha1.CephStorageClass{
@@ -143,13 +162,40 @@ func TestCephStorageClassCreate(t *testing.T) {
 			wantErr: []string{"Unsupported value"},
 		},
 		{
-			name: "empty clusterConnectionName",
+			name: "without a connection",
 			csc: func(name string) *v1alpha1.CephStorageClass {
 				csc := rbdClass(name)
 				csc.Spec.ClusterConnectionName = ""
 				return csc
 			},
-			wantErr: []string{"spec.clusterConnectionName"},
+			wantErr: []string{connectionRequiredRule},
+		},
+		{
+			name: "storageConnectionName",
+			csc: func(name string) *v1alpha1.CephStorageClass {
+				csc := rbdClass(name)
+				csc.Spec.ClusterConnectionName = ""
+				csc.Spec.StorageConnectionName = "ceph"
+				return csc
+			},
+		},
+		{
+			name: "connection in both fields",
+			csc: func(name string) *v1alpha1.CephStorageClass {
+				csc := rbdClass(name)
+				csc.Spec.StorageConnectionName = "ceph"
+				return csc
+			},
+			wantErr: []string{connectionSynonymRule},
+		},
+		{
+			name: "connection in both fields with different values",
+			csc: func(name string) *v1alpha1.CephStorageClass {
+				csc := rbdClass(name)
+				csc.Spec.StorageConnectionName = "other"
+				return csc
+			},
+			wantErr: []string{connectionSynonymRule},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,7 +236,56 @@ func TestCephStorageClassUpdate(t *testing.T) {
 			name:    "clusterConnectionName",
 			csc:     rbdClass,
 			change:  func(c *v1alpha1.CephStorageClass) { c.Spec.ClusterConnectionName = "other" },
-			wantErr: []string{"spec.clusterConnectionName", "Value is immutable."},
+			wantErr: []string{connectionImmutableRule},
+		},
+		{
+			name: "storageConnectionName",
+			csc:  storageConnectionClass,
+			change: func(c *v1alpha1.CephStorageClass) {
+				c.Spec.StorageConnectionName = "other"
+			},
+			wantErr: []string{connectionImmutableRule},
+		},
+		{
+			name: "clusterConnectionName moves to storageConnectionName",
+			csc:  rbdClass,
+			change: func(c *v1alpha1.CephStorageClass) {
+				c.Spec.ClusterConnectionName = ""
+				c.Spec.StorageConnectionName = "ceph"
+			},
+		},
+		{
+			name: "storageConnectionName moves back to clusterConnectionName",
+			csc:  storageConnectionClass,
+			change: func(c *v1alpha1.CephStorageClass) {
+				c.Spec.StorageConnectionName = ""
+				c.Spec.ClusterConnectionName = "ceph"
+			},
+		},
+		{
+			name: "clusterConnectionName moves to storageConnectionName of another connection",
+			csc:  rbdClass,
+			change: func(c *v1alpha1.CephStorageClass) {
+				c.Spec.ClusterConnectionName = ""
+				c.Spec.StorageConnectionName = "other"
+			},
+			wantErr: []string{connectionImmutableRule},
+		},
+		{
+			name: "storageConnectionName added next to clusterConnectionName",
+			csc:  rbdClass,
+			change: func(c *v1alpha1.CephStorageClass) {
+				c.Spec.StorageConnectionName = "ceph"
+			},
+			wantErr: []string{connectionSynonymRule},
+		},
+		{
+			name: "connection removed",
+			csc:  rbdClass,
+			change: func(c *v1alpha1.CephStorageClass) {
+				c.Spec.ClusterConnectionName = ""
+			},
+			wantErr: []string{connectionRequiredRule},
 		},
 		{
 			name:    "rbd.pool",
@@ -281,4 +376,61 @@ func TestCephStorageClassStatusCapacity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCephStorageClassConnectionColumn(t *testing.T) {
+	former := rbdClass("column-former-field")
+	former.Spec.ClusterConnectionName = "former"
+	createClass(t, former)
+	current := storageConnectionClass("column-current-field")
+	current.Spec.StorageConnectionName = "current"
+	createClass(t, current)
+
+	for name, want := range map[string]string{former.Name: "former", current.Name: "current"} {
+		t.Run(name, func(t *testing.T) {
+			if got := tableCell(t, name, "Connection"); got != want {
+				t.Fatalf("the Connection column of %s is %q, want %q", name, got, want)
+			}
+		})
+	}
+}
+
+func tableCell(t *testing.T, name, column string) string {
+	t.Helper()
+	httpClient, err := rest.HTTPClientFor(restConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(restConfig.Host, "/")+"/apis/storage.deckhouse.io/v1alpha1/cephstorageclasses/"+name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "application/json;as=Table;v=v1;g=meta.k8s.io")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET the table of %s: %s: %s", name, resp.Status, body)
+	}
+
+	var table metav1.Table
+	if err := json.Unmarshal(body, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Rows) != 1 {
+		t.Fatalf("the table of %s has %d rows", name, len(table.Rows))
+	}
+	for i, def := range table.ColumnDefinitions {
+		if def.Name == column {
+			return fmt.Sprint(table.Rows[0].Cells[i])
+		}
+	}
+	t.Fatalf("the table of %s has no %s column", name, column)
+	return ""
 }

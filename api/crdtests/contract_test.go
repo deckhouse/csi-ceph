@@ -24,11 +24,7 @@ import (
 
 func TestCRDContract(t *testing.T) {
 	contract.Require(t, []string{"../../crds"},
-		contract.Resource{
-			Kind:        "CephClusterConnection",
-			Role:        contract.Connection,
-			SkipColumns: []string{contract.ColumnBackend},
-		},
+		contract.Resource{Kind: "CephClusterConnection", Role: contract.Connection},
 		contract.Resource{Kind: "CephStorageClass", Role: contract.Class},
 	)
 }

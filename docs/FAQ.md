@@ -218,6 +218,8 @@ d8 k get d8-storage-classes
 d8 k get cephclusterconnection <name> -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
 ```
 
+`Ready` of a connection folds two stage conditions: `ConfigApplied` (the Secret and the CSI ConfigMap entry are written) and `BackendReady`, the result of the last probe of the monitors, shown in the `BACKEND` column. The probe connects to the monitors in `spec.monitors` as `spec.userID` with `spec.userKey` and runs one read-only request, `ceph fsid`, so it also catches a user whose key is accepted but whose mon caps do not allow reading. The controller probes every connection every 5 minutes and after a change of its spec, at most once a minute. It keeps one connection to the Ceph cluster per `CephClusterConnection`, shared with the reading of the pool space and the check of the RBD image watchers, so the probe usually reuses it and logs in only when there is none. Until a changed spec is probed, `BackendReady` and `Ready` are `Unknown` with the reason `Pending`. A failed probe does not touch existing volumes and does not stop the classes from being reconciled; they wait for the connection with `WaitingForDependency`. The probe reaches only the monitors: the OSDs, managers and metadata servers are not checked.
+
 The controller exports the same as the `csi_ceph_resource_ready` metric. When `Ready` of a resource has not been `True` for 15 minutes, the `D8CsiCephStorageConnectionNotReady` or `D8CsiCephStorageClassNotReady` alert fires and refers to this section.
 
 | Resource | Reason | Meaning | What to do |
@@ -225,9 +227,13 @@ The controller exports the same as the `csi_ceph_resource_ready` metric. When `R
 | Connection, class | `Reconciled` | `Ready=True`. The Secret and the CSI ConfigMap entry of the connection are written; the StorageClass and the VolumeSnapshotClass of the class match its spec. | Nothing. |
 | Connection, class | `Pending` | The controller has not reached a verdict yet. | A new resource passes it within minutes. If it stays, check that the controller pod in the `d8-csi-ceph` namespace is running. |
 | Connection | `PersistentVolumesExist`, `VolumeSnapshotContentsExist` | The connection is being deleted and waits for the PersistentVolumes or VolumeSnapshotContents that still need its Secret; the message names them. | See [Why is a CephClusterConnection not deleted?](#why-is-a-cephclusterconnection-not-deleted) The alerts do not fire for these reasons. |
+| Connection | `Unreachable` | The probe could not reach the monitors or timed out. With a wrong `userKey`, librados can return `ETIMEDOUT` (`ret=-110, Connection timed out`) instead of an explicit authentication error. | Check `spec.monitors` and that the `controller` pod of the module reaches the monitors on ports 6789 and 3300; see the [network requirements](/modules/csi-ceph/#network-requirements). If the monitors are reachable, compare `userKey` with `ceph auth get-key client.<userID>`. |
+| Connection | `AuthenticationFailed` | The monitors answered and refused the user: a wrong `userKey`, an unknown `userID`, or mon caps that do not allow reading (`rados: ret=-1, Operation not permitted` or `ret=-13, Permission denied` in the message). | Compare the key with `ceph auth get-key client.<userID>` and the caps with the [examples](#examples-of-permissions-caps-for-ceph-users). |
 | Connection | `ReconcileFailed` | The controller could not write the Secret or the CSI ConfigMap entry of the connection. | The message and the controller log have the error: `d8 k -n d8-csi-ceph logs deploy/controller -c controller`. |
-| Class | `WaitingForDependency` | The connection in `spec.clusterConnectionName` does not exist or is not `Ready`. The message names the connection and its reason. The StorageClass and the VolumeSnapshotClass are still created and updated while the connection exists. | Fix the connection first: its own reason and alert name the cause. The class turns `Ready=True` as soon as the connection does. |
+| Class | `WaitingForDependency` | The connection in `spec.storageConnectionName` (or `spec.clusterConnectionName`) does not exist or is not `Ready`. The message names the connection and its reason. The StorageClass and the VolumeSnapshotClass are still created and updated while the connection exists. | Fix the connection first: its own reason and alert name the cause. The class turns `Ready=True` as soon as the connection does. |
 | Class | `ReconcileFailed` | The StorageClass or the VolumeSnapshotClass could not be created or updated: a StorageClass of the same name is not managed by the module, or the API request failed. | Read the message. Remove the StorageClass that is in the way. |
+
+`CephStorageClass` also publishes the `DeprecatedFieldsInUse` condition. It is `True` when the class spec sets a field that has been replaced: `clusterConnectionName` (reason `ClusterConnectionNameDeprecated`, use `storageConnectionName`) or `clusterAuthenticationName` (reason `ClusterAuthenticationNameDeprecated`, the field is ignored). It does not affect `Ready`. To move to the new field, replace `clusterConnectionName` with `storageConnectionName` of the same value in one change: the connection of a class cannot be changed, and the API rejects a spec with both fields.
 
 ## Why is a CephClusterConnection not deleted?
 
@@ -386,7 +392,7 @@ Most often because a port of the OSDs, managers or metadata servers, or port 330
 
 The error with `already exists` does not mean that the volume exists. Restarting the driver does not help while the port is closed. After it is opened, volumes are created and mounted without restarting anything, within two minutes.
 
-`Ready` of the `CephClusterConnection` and of the `CephStorageClass` stays `True`, since it does not check that Ceph is reachable. If the OSDs are unreachable for the `controller` pod of the module, its log has `unable to read the space of the RBD pools` with `Connection timed out`.
+`Ready` of the `CephClusterConnection` and of the `CephStorageClass` stays `True`, since the controller checks only the monitors. If the OSDs are unreachable for the `controller` pod of the module, its log has `unable to read the space of the RBD pools` with `Connection timed out`.
 
 To find the closed port:
 

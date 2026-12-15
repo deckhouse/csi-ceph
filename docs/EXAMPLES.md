@@ -43,7 +43,7 @@ kind: CephStorageClass
 metadata:
   name: ceph-rbd-sc
 spec:
-  clusterConnectionName: ceph-cluster-1
+  storageConnectionName: ceph-cluster-1
   reclaimPolicy: Delete
   type: RBD
   rbd:
@@ -61,7 +61,7 @@ kind: CephStorageClass
 metadata:
   name: ceph-fs-sc
 spec:
-  clusterConnectionName: ceph-cluster-1
+  storageConnectionName: ceph-cluster-1
   reclaimPolicy: Delete
   type: CephFS
   cephFS:

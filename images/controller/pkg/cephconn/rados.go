@@ -19,9 +19,11 @@ limitations under the License.
 package cephconn
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/ceph/go-ceph/rados"
@@ -84,4 +86,33 @@ func broken(err error) bool {
 		return true
 	}
 	return false
+}
+
+type MonitorProbe struct {
+	Conns *Conns
+}
+
+func (p MonitorProbe) Probe(ctx context.Context, creds Credentials) (string, error) {
+	var (
+		mu   sync.Mutex
+		fsid string
+	)
+	err := p.Conns.Do(ctx, creds, func(conn *rados.Conn) error {
+		out, info, err := conn.MonCommand([]byte(fsidCommand))
+		if err != nil {
+			return fmt.Errorf("unable to run ceph fsid: %w: %s", err, info)
+		}
+		got, err := parseFSID(out)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		fsid = got
+		mu.Unlock()
+		return nil
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	return fsid, err
 }

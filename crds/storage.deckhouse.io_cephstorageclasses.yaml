@@ -25,7 +25,7 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       type: string
-    - jsonPath: .spec.clusterConnectionName
+    - jsonPath: .spec['storageConnectionName','clusterConnectionName']
       name: Connection
       type: string
     - jsonPath: .spec.rbd.pool
@@ -63,16 +63,18 @@ spec:
                       rule: self == oldSelf || oldSelf == ""
                 type: object
               clusterAuthenticationName:
-                description: Name of the CephClusterAuthentication custom resource.
+                description: |-
+                  Deprecated and ignored: the Ceph user and key come from the CephClusterConnection. While it is set, the class
+                  reports the `DeprecatedFieldsInUse` condition.
                 minLength: 1
                 type: string
               clusterConnectionName:
-                description: Name of the CephClusterConnection custom resource.
+                description: |-
+                  Name of the CephClusterConnection custom resource. The former name of `storageConnectionName`: it keeps
+                  working, new manifests set `storageConnectionName`. Set only one of the two. While it is set, the class reports
+                  the `DeprecatedFieldsInUse` condition.
                 minLength: 1
                 type: string
-                x-kubernetes-validations:
-                - message: Value is immutable.
-                  rule: self == oldSelf
               rbd:
                 description: Rados Block Device specific parameters.
                 properties:
@@ -102,6 +104,13 @@ spec:
                 x-kubernetes-validations:
                 - message: Value is immutable.
                   rule: self == oldSelf
+              storageConnectionName:
+                description: |-
+                  Name of the CephClusterConnection custom resource. Replaces `clusterConnectionName`; set only one of the two.
+                  The connection is immutable, but a class may move it from `clusterConnectionName` to `storageConnectionName`
+                  with the same value.
+                minLength: 1
+                type: string
               type:
                 description: |-
                   The type of the storage class. Might be:
@@ -115,7 +124,6 @@ spec:
                 - message: Value is immutable.
                   rule: self == oldSelf
             required:
-            - clusterConnectionName
             - reclaimPolicy
             - type
             type: object
@@ -132,6 +140,18 @@ spec:
             - message: Field 'cephFS' is forbidden for 'RBD' type.
               rule: self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.fsName)
                 || self.cephFS.fsName == ""
+            - message: Field 'storageConnectionName' is required.
+              rule: has(self.storageConnectionName) || has(self.clusterConnectionName)
+            - message: Set the connection either in 'storageConnectionName' or in
+                'clusterConnectionName', not in both.
+              rule: '!(has(self.storageConnectionName) && has(self.clusterConnectionName))'
+            - message: 'The connection is immutable: ''storageConnectionName'' or
+                ''clusterConnectionName'' must keep its value.'
+              rule: '(has(self.storageConnectionName) ? self.storageConnectionName
+                : (has(self.clusterConnectionName) ? self.clusterConnectionName :
+                "")) == (has(oldSelf.storageConnectionName) ? oldSelf.storageConnectionName
+                : (has(oldSelf.clusterConnectionName) ? oldSelf.clusterConnectionName
+                : ""))'
           status:
             description: Displays current information about the Storage Class.
             properties:
@@ -230,7 +250,7 @@ spec:
                 type: object
               conditions:
                 description: 'The latest observations of the resource state. Condition
-                  type: `Ready`.'
+                  types: `Ready`, `DeprecatedFieldsInUse`.'
                 items:
                   properties:
                     lastTransitionTime:
@@ -267,9 +287,11 @@ spec:
                     type:
                       description: |-
                         Condition type. `Ready` is `True` once the StorageClass and the
-                        VolumeSnapshotClass are in place and `False` when a reconcile pass failed.
-                        The condition is absent until the controller has processed the resource for
-                        the first time.
+                        VolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile
+                        pass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the spec
+                        sets `clusterConnectionName` or `clusterAuthenticationName`, the message names them and what to
+                        do; it does not affect `Ready`. The condition is absent until the controller has processed the
+                        resource for the first time.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string

@@ -41,6 +41,29 @@ var (
 	errClosed       = errors.New("the Ceph connection is closed")
 )
 
+type LoginLimitedError struct {
+	Name      string
+	NextLogin time.Time
+	LastErr   error
+}
+
+func (e *LoginLimitedError) Error() string {
+	msg := fmt.Sprintf("%s: CephClusterConnection %s, next login after %s", ErrLoginLimited, e.Name, e.NextLogin.Format(time.RFC3339))
+	if e.LastErr != nil {
+		msg += "; the last login failed: " + e.LastErr.Error()
+	}
+	return msg
+}
+
+func (e *LoginLimitedError) Is(target error) bool { return target == ErrLoginLimited }
+
+func (e *LoginLimitedError) Unwrap() error { return e.LastErr }
+
+type failedLogin struct {
+	key string
+	err error
+}
+
 type Credentials struct {
 	Name     string
 	Monitors []string
@@ -66,9 +89,10 @@ type Pool[C any] struct {
 	ReapInterval     time.Duration
 	Now              func() time.Time
 
-	mu      sync.Mutex
-	entries map[string]*entry[C]
-	logins  map[string]time.Time
+	mu       sync.Mutex
+	entries  map[string]*entry[C]
+	logins   map[string]time.Time
+	failures map[string]failedLogin
 }
 
 type entry[C any] struct {
@@ -146,6 +170,7 @@ func (p *Pool[C]) acquire(name string, creds Credentials) (*entry[C], error) {
 	if p.entries == nil {
 		p.entries = map[string]*entry[C]{}
 		p.logins = map[string]time.Time{}
+		p.failures = map[string]failedLogin{}
 	}
 
 	if e, ok := p.entries[name]; ok {
@@ -159,7 +184,11 @@ func (p *Pool[C]) acquire(name string, creds Credentials) (*entry[C], error) {
 	}
 
 	if last, ok := p.logins[name]; ok && now.Sub(last) < p.minLoginInterval() {
-		return nil, fmt.Errorf("%w: CephClusterConnection %s, next login after %s", ErrLoginLimited, name, last.Add(p.minLoginInterval()).Format(time.RFC3339))
+		limited := &LoginLimitedError{Name: name, NextLogin: last.Add(p.minLoginInterval())}
+		if f, ok := p.failures[name]; ok && f.key == key {
+			limited.LastErr = f.err
+		}
+		return nil, limited
 	}
 	p.logins[name] = now
 
@@ -170,7 +199,10 @@ func (p *Pool[C]) acquire(name string, creds Credentials) (*entry[C], error) {
 		p.mu.Lock()
 		e.conn, e.err = conn, err
 		if err != nil {
+			p.failures[name] = failedLogin{key: key, err: err}
 			p.retireLocked(name, e)
+		} else {
+			delete(p.failures, name)
 		}
 		close(e.ready)
 		p.closeIfDoneLocked(e)

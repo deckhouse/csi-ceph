@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -41,6 +42,7 @@ import (
 	v1alpha1 "github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/config"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/internal"
+	"github.com/deckhouse/sds-common-lib/conditions"
 	"github.com/deckhouse/sds-common-lib/logger"
 )
 
@@ -64,6 +66,7 @@ const (
 func RunCephClusterConnectionWatcherController(
 	mgr manager.Manager,
 	cfg config.Options,
+	prober *BackendProber,
 	log logger.Logger,
 ) (controller.Controller, error) {
 	cl := mgr.GetClient()
@@ -113,6 +116,20 @@ func RunCephClusterConnectionWatcherController(
 				log.Info(fmt.Sprintf("CephClusterConnection %s has been reconciled with message: %s", cephClusterConnection.Name, msg))
 			}
 
+			var backend backendStatus
+			switch {
+			case cephClusterConnection.DeletionTimestamp != nil:
+				prober.Forget(cephClusterConnection.UID)
+			case err == nil && !shouldRequeue:
+				backend = prober.check(ctx, cephClusterConnection)
+				if backend.err != nil {
+					log.Warn("the monitors did not accept the CephClusterConnection",
+						slog.String("name", cephClusterConnection.Name),
+						slog.String("reason", conditions.BackendReason(backend.err)),
+						slog.String("error", conditions.RedactSecrets(backend.err.Error(), cephClusterConnection.Spec.UserKey)))
+				}
+			}
+
 			// A deletion pass that failed still writes: the finalizer is then
 			// held, the object is alive, and its status is the only in-cluster
 			// signal of whether the secret or the CSI ConfigMap entry is
@@ -124,7 +141,11 @@ func RunCephClusterConnectionWatcherController(
 				if message, ok := conflicts[cephClusterConnection.Name]; ok {
 					extra = append(extra, clusterConfigConflictCondition(cephClusterConnection.Generation, message))
 				}
-				upErr := updateCephClusterConnectionStatus(ctx, cl, recorder, cephClusterConnection, err, msg, extra...)
+				statusErr := err
+				if statusErr == nil && shouldRequeue {
+					statusErr = errConfigPending
+				}
+				upErr := updateCephClusterConnectionStatus(ctx, cl, recorder, cephClusterConnection, statusErr, msg, backend, extra...)
 				switch {
 				case k8serr.IsNotFound(upErr):
 					log.Debug(fmt.Sprintf("the CephClusterConnection %s is gone, its status was not written", cephClusterConnection.Name))
@@ -158,7 +179,7 @@ func RunCephClusterConnectionWatcherController(
 			}
 
 			log.Info(fmt.Sprintf("ends Reconcile for the CephClusterConnection %q", request.Name))
-			return reconcile.Result{}, nil
+			return reconcile.Result{RequeueAfter: backend.wait}, nil
 		}),
 	})
 	if err != nil {
@@ -274,10 +295,11 @@ func connectionsOfPersistentVolume(pv *corev1.PersistentVolume, controllerNamesp
 
 func cephStorageClassConnectionHandler() handler.TypedEventHandler[*v1alpha1.CephStorageClass, reconcile.Request] {
 	enqueueConnectionOf := func(cephSC *v1alpha1.CephStorageClass, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
-		if cephSC.Spec.ClusterConnectionName == "" {
+		name := cephSC.Spec.ConnectionName()
+		if name == "" {
 			return
 		}
-		q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Name: cephSC.Spec.ClusterConnectionName}})
+		q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Name: name}})
 	}
 
 	return handler.TypedFuncs[*v1alpha1.CephStorageClass, reconcile.Request]{

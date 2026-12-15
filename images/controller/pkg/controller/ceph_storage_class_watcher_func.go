@@ -28,6 +28,7 @@ import (
 	v1 "k8s.io/api/storage/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -113,7 +114,7 @@ func GetStorageClassProvisioner(cephStorageClasstype string) string {
 
 func GetStoragecClassParams(cephSC *storagev1alpha1.CephStorageClass, controllerNamespace, clusterID string) (map[string]string, error) {
 	// Generate secret name
-	secretName := internal.CephClusterConnectionSecretPrefix + cephSC.Spec.ClusterConnectionName
+	secretName := internal.CephClusterConnectionSecretPrefix + cephSC.Spec.ConnectionName()
 
 	params := map[string]string{
 		"clusterID": clusterID,
@@ -201,9 +202,9 @@ func validateCephStorageClassSpec(cephSC *storagev1alpha1.CephStorageClass) (boo
 
 	failedMsgBuilder.WriteString("Validation of CephStorageClass failed: ")
 
-	if cephSC.Spec.ClusterConnectionName == "" {
+	if cephSC.Spec.ConnectionName() == "" {
 		validationPassed = false
-		failedMsgBuilder.WriteString("the spec.clusterConnectionName field is empty; ")
+		failedMsgBuilder.WriteString("the spec.storageConnectionName field is empty; ")
 	}
 
 	if cephSC.Spec.ReclaimPolicy == "" {
@@ -279,13 +280,41 @@ func updateCephStorageClassStatus(
 		}
 		sc.Status.ObservedGeneration = generation
 		conditions.Set(&sc.Status.Conditions, cond)
+		conditions.Set(&sc.Status.Conditions, deprecatedFieldsCondition(cephSC))
 		sc.Status.Phase = phaseFromReady(sc.Status.Conditions)
 		sc.Status.Reason = cond.Message
 	}, conditions.WithEvents(recorder, cephStorageClassConditions))
 }
 
+func deprecatedFieldsCondition(cephSC *storagev1alpha1.CephStorageClass) metav1.Condition {
+	cond := metav1.Condition{
+		Type:               storagev1alpha1.ConditionTypeDeprecatedFieldsInUse,
+		Status:             metav1.ConditionFalse,
+		Reason:             storagev1alpha1.ReasonNoDeprecatedFields,
+		Message:            "the spec sets no deprecated fields",
+		ObservedGeneration: cephSC.Generation,
+	}
+
+	var messages []string
+	if cephSC.Spec.ClusterConnectionName != "" {
+		cond.Reason = storagev1alpha1.ReasonClusterConnectionNameDeprecated
+		messages = append(messages, "spec.clusterConnectionName is the former name of spec.storageConnectionName and keeps working; to move, replace it with spec.storageConnectionName of the same value in one update")
+	}
+	if cephSC.Spec.ClusterAuthenticationName != "" {
+		if len(messages) == 0 {
+			cond.Reason = storagev1alpha1.ReasonClusterAuthenticationNameDeprecated
+		}
+		messages = append(messages, "spec.clusterAuthenticationName is ignored: the Ceph user and key come from the CephClusterConnection; remove the field")
+	}
+	if len(messages) > 0 {
+		cond.Status = metav1.ConditionTrue
+		cond.Message = conditions.TruncateMessage(strings.Join(messages, "; "))
+	}
+	return cond
+}
+
 func getClusterConnection(ctx context.Context, cl client.Client, cephSC *storagev1alpha1.CephStorageClass) (*storagev1alpha1.CephClusterConnection, string, error) {
-	clusterConnectionName := cephSC.Spec.ClusterConnectionName
+	clusterConnectionName := cephSC.Spec.ConnectionName()
 	clusterConnection := &storagev1alpha1.CephClusterConnection{}
 	err := cl.Get(ctx, client.ObjectKey{Namespace: cephSC.Namespace, Name: clusterConnectionName}, clusterConnection)
 	if k8serr.IsNotFound(err) {
@@ -394,7 +423,7 @@ func releaseLegacyVolumeSnapshotClassFinalizer(ctx context.Context, cl client.Cl
 }
 
 func GetVSClassParams(cephSC *storagev1alpha1.CephStorageClass, clusterID, controllerNamespace string) map[string]string {
-	secretName := internal.CephClusterConnectionSecretPrefix + cephSC.Spec.ClusterConnectionName
+	secretName := internal.CephClusterConnectionSecretPrefix + cephSC.Spec.ConnectionName()
 
 	params := map[string]string{
 		"clusterID":                               clusterID,

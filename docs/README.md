@@ -30,7 +30,7 @@ If Ceph StorageClass was created without using the `CephCSIDriver` resource, man
 
 ## Network requirements
 
-The module needs access to **all** components of the Ceph cluster, not only to the monitors. The monitors tell a client the addresses of the other components, and the client then connects to them directly. If only the monitor ports are open, the [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) and the [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) still become `Ready`, because this condition does not check that Ceph is reachable, but volumes are neither created nor mounted.
+The module needs access to **all** components of the Ceph cluster, not only to the monitors. The monitors tell a client the addresses of the other components, and the client then connects to them directly. If only the monitor ports are open, the [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) and the [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) still become `Ready`, because the controller checks only the monitors, but volumes are neither created nor mounted.
 
 | Component | TCP ports | What needs it |
 |---|---|---|
@@ -45,7 +45,7 @@ Open the ports:
 
 - from **all** nodes of the Kubernetes cluster: the `csi-node-rbd` and `csi-node-cephfs` pods run on every node, and the kernel of the node reads and writes the data itself;
 - from the nodes with the `csi-controller-rbd` and `csi-controller-cephfs` pods: they create and delete volumes and use the network of the node;
-- for the `controller` pod of the module: it reads the pool space and the RBD image watchers and uses the pod network, not the network of the node.
+- for the `controller` pod of the module: it checks the monitors of every connection, reads the pool space and the RBD image watchers and uses the pod network, not the network of the node. If it cannot reach the monitors, the connection is `Ready=False` with the reason `Unreachable`.
 
 Both monitor ports and both messenger protocols are needed because different clients use different ones. With monitors listed as `<IP>:6789` and msgr2 enabled in Ceph:
 
@@ -139,7 +139,7 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    metadata:
      name: ceph-rbd-sc
    spec:
-     clusterConnectionName: ceph-cluster-1
+     storageConnectionName: ceph-cluster-1
      reclaimPolicy: Delete
      type: RBD
      rbd:
@@ -157,7 +157,7 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    metadata:
      name: ceph-fs-sc
    spec:
-     clusterConnectionName: ceph-cluster-1
+     storageConnectionName: ceph-cluster-1
      reclaimPolicy: Delete
      type: CephFS
      cephFS:

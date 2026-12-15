@@ -138,7 +138,7 @@ func (p *Publisher) Sync(ctx context.Context) error {
 		if class.DeletionTimestamp != nil || class.Spec.Type != v1alpha1.CephStorageClassTypeRBD || class.Spec.RBD == nil || class.Spec.RBD.Pool == "" {
 			continue
 		}
-		byConnection[class.Spec.ClusterConnectionName] = append(byConnection[class.Spec.ClusterConnectionName], class)
+		byConnection[class.Spec.ConnectionName()] = append(byConnection[class.Spec.ConnectionName()], class)
 	}
 
 	p.mu.Lock()

@@ -265,3 +265,42 @@ func TestForEachRunsAtMostLimitAtOnceWithADeadline(t *testing.T) {
 		t.Fatalf("peak %d, seen %v; want at most 2 at once and all 6", peak, seen)
 	}
 }
+
+func TestLimitedLoginCarriesTheLastFailureOfTheSameCredentials(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	refused := errors.New("connection refused")
+	d := &dialer{err: refused}
+	p := d.pool(&now)
+
+	if err := p.Do(context.Background(), creds("ceph", "k"), func(*fakeConn) error { return nil }); !errors.Is(err, refused) {
+		t.Fatalf("failed login: %v; want %v", err, refused)
+	}
+
+	now = now.Add(30 * time.Second)
+	err := p.Do(context.Background(), creds("ceph", "k"), func(*fakeConn) error { return nil })
+	var limited *LoginLimitedError
+	if !errors.As(err, &limited) || !errors.Is(err, ErrLoginLimited) || !errors.Is(err, refused) {
+		t.Fatalf("login within a minute: %v; want a LoginLimitedError with the last failure", err)
+	}
+	if want := now.Add(30 * time.Second); !limited.NextLogin.Equal(want) {
+		t.Fatalf("next login at %s; want %s", limited.NextLogin, want)
+	}
+
+	err = p.Do(context.Background(), creds("ceph", "other"), func(*fakeConn) error { return nil })
+	if !errors.As(err, &limited) || limited.LastErr != nil {
+		t.Fatalf("login with other credentials within a minute: %v; want a LoginLimitedError without a failure", err)
+	}
+
+	now = now.Add(30 * time.Second)
+	d.mu.Lock()
+	d.err = nil
+	d.mu.Unlock()
+	use(t, p, creds("ceph", "k"))
+	p.Reap()
+	p.CloseAll()
+	now = now.Add(30 * time.Second)
+	err = p.Do(context.Background(), creds("ceph", "k"), func(*fakeConn) error { return nil })
+	if !errors.As(err, &limited) || limited.LastErr != nil {
+		t.Fatalf("login within a minute after a successful one: %v; want a LoginLimitedError without a failure", err)
+	}
+}

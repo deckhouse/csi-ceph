@@ -2,10 +2,14 @@
 # (the file name must match the git tag) and fill it in.
 date: "2026-xx-xx"
 summary: ""
-highlights: []
+highlights:
+  - "`CephClusterConnection` checks its Ceph monitors: `Ready` is `False` with the reason `AuthenticationFailed` on an explicit denial or `Unreachable` when the monitors are unreachable or the probe times out. A wrong key can also cause a timeout."
 
 # Optional sections — delete rather than leave empty.
-# new_features: []
+new_features:
+  - "`CephClusterConnection` publishes the stage conditions `ConfigApplied` (the Secret and the ceph-csi configuration entry are written) and `BackendReady` (the result of the last probe of the monitors), and `Ready` folds them. The controller connects to the monitors with the user and key of the connection and runs `ceph fsid` every 5 minutes and after a change of the spec; the result is in the new `BACKEND` column."
+  - "`CephStorageClass` takes its connection in the new field `storageConnectionName`. `clusterConnectionName` keeps working as its synonym: only one of the two may be set, the connection of a class still cannot change, and it can be moved from one field to the other with the same value."
+  - "`CephStorageClass` publishes the `DeprecatedFieldsInUse` condition: `True` with the reason `ClusterConnectionNameDeprecated` while the class uses `clusterConnectionName`, and `ClusterAuthenticationNameDeprecated` while it sets the ignored `clusterAuthenticationName`."
 improvements:
   - "The StorageClass and CephStorageClass checks run as ValidatingAdmissionPolicies inside kube-apiserver instead of validating webhooks in the controller Pod, with the same rules and messages. An unavailable controller no longer blocks creating and changing StorageClasses in the cluster. The webhook server and its certificates are removed."
 # fixes: []
@@ -14,8 +18,11 @@ breaking:
   - "Kubernetes 1.30 or newer is required. Admission denials now return HTTP 403 from a ValidatingAdmissionPolicy."
 upgrade_notes:
   - "During the upgrade, until Helm removes the old ValidatingWebhookConfigurations of the module, StorageClass operations in the cluster can fail for a few seconds with a webhook connection error; retry them."
+  - "The `controller` Pod of the module must reach the Ceph monitors on ports 6789 and 3300 from the Pod network. If it cannot, the connection turns `Ready=False` with the reason `Unreachable`, its classes wait with `WaitingForDependency` and the `D8CsiCephStorageConnectionNotReady` alert fires after 15 minutes; existing volumes keep working."
+  - "Classes that name their connection in `clusterConnectionName`, including the ones created by `sds-elastic`, report `DeprecatedFieldsInUse=True`. Nothing has to change now; to clear it, replace `clusterConnectionName` with `storageConnectionName` of the same value in one update."
 # known_issues: []
-# docs: []
+docs:
+  - "The FAQ describes the monitor probe, the reasons `Unreachable` and `AuthenticationFailed` and the `DeprecatedFieldsInUse` condition, and the examples name the connection in `storageConnectionName`."
 # dependencies:
 #   - name: component
 #     from: "1.0"

@@ -24,17 +24,17 @@ const (
 	// ConditionTypeReady reports whether the controller has fully reconciled
 	// the resource:
 	//
-	//   - True  every object the resource owns is in place;
-	//   - False a reconcile pass failed, see the condition message.
+	//   - True    every object the resource owns is in place;
+	//   - False   a reconcile pass failed, see the condition message;
+	//   - Unknown a CephClusterConnection waits for the probe of its changed spec.
 	//
 	// What "every object" covers is per kind and is documented in the CRD: the
-	// StorageClass and the VolumeSnapshotClass for CephStorageClass, the secret
-	// and the CSI ConfigMap entry for CephClusterConnection.
+	// StorageClass and the VolumeSnapshotClass for CephStorageClass, the secret,
+	// the CSI ConfigMap entry and the answer of the monitors for
+	// CephClusterConnection.
 	//
 	// The condition is absent until the controller has produced its first
-	// verdict. That is deliberately not the same as Unknown: no writer emits
-	// Unknown, so a consumer waiting for a verdict must treat "no Ready
-	// condition" — not "Ready=Unknown" — as the not-yet-observed state.
+	// verdict.
 	//
 	// It matches the aggregate Ready condition used across the storage
 	// modules; the shared helpers live in
@@ -62,6 +62,11 @@ const (
 	// a controller-publish secret of their own, and CephFS volumes that are
 	// not static.
 	ConditionTypeClusterConfigConflict = "ClusterConfigConflict"
+
+	ConditionTypeConfigApplied = "ConfigApplied"
+	ConditionTypeBackendReady  = "BackendReady"
+
+	ConditionTypeDeprecatedFieldsInUse = "DeprecatedFieldsInUse"
 )
 
 // The condition types each kind publishes.
@@ -74,10 +79,13 @@ const (
 var (
 	CephClusterConnectionConditionTypes = []string{
 		ConditionTypeReady,
+		ConditionTypeConfigApplied,
+		ConditionTypeBackendReady,
 		ConditionTypeClusterConfigConflict,
 	}
 	CephStorageClassConditionTypes = []string{
 		ConditionTypeReady,
+		ConditionTypeDeprecatedFieldsInUse,
 	}
 	// CephClusterAuthenticationConditionTypes deliberately omits Ready. The
 	// controller does not reconcile this kind towards a desired state — it only
@@ -111,4 +119,8 @@ const (
 
 	// ReasonServedByClusterConfig is set on ClusterConfigConflict=False.
 	ReasonServedByClusterConfig = "ServedByClusterConfig"
+
+	ReasonClusterConnectionNameDeprecated     = "ClusterConnectionNameDeprecated"
+	ReasonClusterAuthenticationNameDeprecated = "ClusterAuthenticationNameDeprecated"
+	ReasonNoDeprecatedFields                  = "NoDeprecatedFields"
 )

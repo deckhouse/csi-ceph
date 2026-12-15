@@ -94,6 +94,7 @@ func updateCephClusterConnectionStatus(
 	cephClusterConnection *v1alpha1.CephClusterConnection,
 	reconcileErr error,
 	msg string,
+	backend backendStatus,
 	extra ...metav1.Condition,
 ) error {
 	// The generation that was actually reconciled. Taken from the object the
@@ -101,14 +102,13 @@ func updateCephClusterConnectionStatus(
 	// the spec changed in between, observedGeneration must still point at the
 	// generation this verdict is about.
 	generation := cephClusterConnection.Generation
+	stages := conditions.ConnectionStages()
 
-	cond := conditions.Ready(generation, reconcileErr)
-	if cond.Message == "" {
-		cond.Message = msg
-	}
 	var inUse *secretInUseError
-	if errors.As(reconcileErr, &inUse) {
-		cond.Reason = inUse.reason()
+	held := errors.As(reconcileErr, &inUse)
+	heldCond := conditions.Ready(generation, reconcileErr)
+	if held {
+		heldCond.Reason = inUse.reason()
 	}
 
 	return conditions.UpdateStatus(ctx, cl, cephClusterConnection, func(cc *v1alpha1.CephClusterConnection) {
@@ -116,14 +116,37 @@ func updateCephClusterConnectionStatus(
 			cc.Status = &v1alpha1.CephClusterConnectionStatus{}
 		}
 		cc.Status.ObservedGeneration = generation
-		conditions.Set(&cc.Status.Conditions, cond)
+		conds := &cc.Status.Conditions
+		switch {
+		case held:
+			conditions.Set(conds, heldCond)
+		case errors.Is(reconcileErr, errConfigPending):
+			conditions.Set(conds, metav1.Condition{
+				Type:               conditions.TypeConfigApplied,
+				Status:             metav1.ConditionUnknown,
+				Reason:             conditions.ReasonPending,
+				Message:            errConfigPending.Error(),
+				ObservedGeneration: generation,
+			})
+			stages.SetReady(conds, generation, msg)
+		case reconcileErr != nil:
+			stages.Fail(conds, generation, conditions.TypeConfigApplied, reconcileErr)
+		default:
+			stages.Pass(conds, generation, conditions.TypeConfigApplied, fmt.Sprintf("the Secret %s%s and the config.json entry of the cluster %s are in place", internal.CephClusterConnectionSecretPrefix, cephClusterConnection.Name, cephClusterConnection.Spec.ClusterID))
+			recordBackendStage(conds, generation, backend, cephClusterConnection)
+			stages.SetReady(conds, generation, msg)
+		}
 		for _, c := range extra {
-			conditions.Set(&cc.Status.Conditions, c)
+			conditions.Set(conds, c)
 		}
 		cc.Status.Phase = phaseFromReady(cc.Status.Conditions)
-		cc.Status.Reason = cond.Message
+		if ready := conditions.Get(cc.Status.Conditions, v1alpha1.ConditionTypeReady); ready != nil {
+			cc.Status.Reason = ready.Message
+		}
 	}, conditions.WithEvents(recorder, cephClusterConnectionConditions))
 }
+
+var errConfigPending = errors.New("the Secret and the config.json entry of the connection are being written")
 
 // clusterConfigConflictCondition builds the ClusterConfigConflict condition
 // from the message generateSharedClusterConfig gave for a connection, empty
@@ -375,7 +398,7 @@ func pickClusterConnection(clusterID string, candidates []v1alpha1.CephClusterCo
 
 	for i := range candidates {
 		if slices.ContainsFunc(storageClasses, func(storageClass v1alpha1.CephStorageClass) bool {
-			return storageClass.Spec.Type == storageClassType && storageClass.Spec.ClusterConnectionName == candidates[i].Name
+			return storageClass.Spec.Type == storageClassType && storageClass.Spec.ConnectionName() == candidates[i].Name
 		}) {
 			return &candidates[i]
 		}
