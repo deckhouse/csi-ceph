@@ -1,31 +1,3 @@
-# Заготовка для следующего релиза. Перед тегом переименовать в vX.Y.Z.ru.yaml
-# (имя файла должно совпадать с тегом) и заполнить.
 date: "2026-xx-xx"
 summary: ""
-highlights:
-  - "`CephClusterConnection` проверяет мониторы Ceph: `Ready` равно `False` с причиной `AuthenticationFailed` при явном отказе в доступе или `Unreachable`, если мониторы недоступны или истёк тайм-аут проверки. Неверный ключ тоже может привести к тайм-ауту."
-
-# Необязательные разделы — пустые не оставлять, а удалять.
-new_features:
-  - "`CephClusterConnection` публикует условия-этапы `ConfigApplied` (секрет и запись конфигурации ceph-csi записаны) и `BackendReady` (результат последней проверки мониторов), а `Ready` складывается из них. Контроллер подключается к мониторам с пользователем и ключом подключения и выполняет `ceph fsid` раз в 5 минут и после изменения спецификации; результат виден в новой колонке `BACKEND`."
-  - "`CephStorageClass` принимает подключение в новом поле `storageConnectionName`. `clusterConnectionName` работает как синоним: задать можно только одно из двух полей, подключение класса по-прежнему нельзя изменить, но его можно перенести из одного поля в другое с тем же значением."
-  - "`CephStorageClass` публикует условие `DeprecatedFieldsInUse`: `True` с причиной `ClusterConnectionNameDeprecated`, пока класс использует `clusterConnectionName`, и `ClusterAuthenticationNameDeprecated`, пока в нём задано неиспользуемое поле `clusterAuthenticationName`."
-improvements:
-  - "Проверки StorageClass и CephStorageClass выполняются ValidatingAdmissionPolicy внутри kube-apiserver вместо validating-вебхуков в поде контроллера, с прежними правилами и сообщениями. Недоступный контроллер больше не блокирует создание и изменение StorageClass в кластере. Сервер вебхуков и его сертификаты удалены."
-# fixes: []
-# security: []
-breaking:
-  - "Требуется Kubernetes 1.30 или новее. Отказ в admission теперь возвращается с HTTP 403 от ValidatingAdmissionPolicy."
-upgrade_notes:
-  - "Во время обновления, пока Helm не удалит старые ValidatingWebhookConfiguration модуля, операции со StorageClass в кластере могут несколько секунд завершаться ошибкой подключения к вебхуку; повторите их."
-  - "Под `controller` модуля должен иметь доступ к мониторам Ceph по портам 6789 и 3300 из сети подов. Если доступа нет, подключение переходит в `Ready=False` с причиной `Unreachable`, его классы ждут с причиной `WaitingForDependency`, а через 15 минут срабатывает алерт `D8CsiCephStorageConnectionNotReady`; существующие тома продолжают работать."
-  - "Классы, в которых подключение указано в `clusterConnectionName`, в том числе созданные `sds-elastic`, сообщают `DeprecatedFieldsInUse=True`. Сейчас ничего менять не нужно; чтобы снять условие, замените `clusterConnectionName` на `storageConnectionName` с тем же значением одним изменением."
-# known_issues: []
-docs:
-  - "В FAQ описаны проверка мониторов, причины `Unreachable` и `AuthenticationFailed` и условие `DeprecatedFieldsInUse`, а в примерах подключение указано в `storageConnectionName`."
-# dependencies:
-#   - name: component
-#     from: "1.0"
-#     to: "1.1"
-#     changelog_url: "https://..."
-#     notes: "..."
+highlights: []

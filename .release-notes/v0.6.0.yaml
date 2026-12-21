@@ -1,0 +1,26 @@
+date: "2026-12-21"
+summary: "This release checks Ceph connectivity before using a connection, moves admission validation into kube-apiserver, and adds `Module` v2 support."
+highlights:
+  - "Ceph connections now report whether their monitors are reachable and whether the configured credentials are accepted."
+  - "`StorageClass` validation no longer depends on the module controller being available."
+  - "The module can be configured through the `Module` v2 API."
+new_features:
+  - "`CephClusterConnection` probes its Ceph monitors with `ceph fsid` and publishes `ConfigApplied`, `BackendReady`, and `Ready` conditions; failed probes report `Unreachable` or `AuthenticationFailed` and the result is shown in the `BACKEND` column."
+  - "`CephStorageClass` accepts the connection in `storageConnectionName`; `clusterConnectionName` remains a deprecated synonym, and `DeprecatedFieldsInUse` identifies deprecated connection fields."
+  - "The module supports configuration through the Module v2 `Module` resource."
+improvements:
+  - "`StorageClass` and `CephStorageClass` validation runs in kube-apiserver through `ValidatingAdmissionPolicy`, so an unavailable controller no longer blocks StorageClass operations."
+fixes:
+  - "`dhctl` can delete module-managed StorageClasses during cluster teardown."
+  - "Module uninstall releases the module's finalizers from all supported resources, including existing `CephStorageClass`, `CephClusterAuthentication`, and `VolumeSnapshotClass` objects, without removing finalizers owned by other controllers."
+security:
+  - "Go dependencies with known vulnerabilities were updated, including `github.com/go-chi/chi/v5`, `github.com/klauspost/compress`, and `golang.org/x/crypto`."
+breaking:
+  - "The module now requires Deckhouse 1.74 or newer and Kubernetes 1.30 or newer; denials from `ValidatingAdmissionPolicy` return HTTP 403 instead of the previous webhook response."
+upgrade_notes:
+  - "Before upgrading, ensure that the cluster runs Deckhouse 1.74 or newer and Kubernetes 1.30 or newer; no manual migration is needed for the admission policies, but clients must handle their HTTP 403 denials."
+  - "During the upgrade, until Helm removes the old `ValidatingWebhookConfiguration` objects, `StorageClass` operations can briefly fail with a webhook connection error; retry them."
+  - "The `controller` Pod must reach Ceph monitors on ports 6789 and 3300 from the Pod network. Otherwise the connection becomes `Ready=False` with reason `Unreachable`, its classes wait with `WaitingForDependency`, and the `D8CsiCephStorageConnectionNotReady` alert fires after 15 minutes; existing volumes keep working."
+  - "Classes using `clusterConnectionName`, including classes created by `sds-elastic`, report `DeprecatedFieldsInUse`; to clear it, replace `clusterConnectionName` with `storageConnectionName` with the same value in one update."
+docs:
+  - "The FAQ documents the monitor probe, the `Unreachable` and `AuthenticationFailed` reasons, the `DeprecatedFieldsInUse` condition, and examples using `storageConnectionName`."

@@ -1,0 +1,26 @@
+date: "2026-12-21"
+summary: "В этом релизе добавлены проверка доступности Ceph перед использованием подключения, проверка admission в kube-apiserver и поддержка `Module` v2."
+highlights:
+  - "Подключения к Ceph теперь показывают доступность мониторов и принятие настроенных учётных данных."
+  - "Проверка `StorageClass` больше не зависит от доступности контроллера модуля."
+  - "Модуль можно настраивать через API `Module` v2."
+new_features:
+  - "`CephClusterConnection` проверяет мониторы Ceph командой `ceph fsid` и публикует условия `ConfigApplied`, `BackendReady` и `Ready`; при неудаче проверки указывается причина `Unreachable` или `AuthenticationFailed`, а результат виден в колонке `BACKEND`."
+  - "`CephStorageClass` принимает подключение в поле `storageConnectionName`; `clusterConnectionName` остаётся устаревшим синонимом, а `DeprecatedFieldsInUse` сообщает об использовании устаревших полей подключения."
+  - "Модуль поддерживает настройку через ресурс `Module` API Module v2."
+improvements:
+  - "Проверка `StorageClass` и `CephStorageClass` выполняется в kube-apiserver через `ValidatingAdmissionPolicy`, поэтому недоступный контроллер больше не блокирует операции со StorageClass."
+fixes:
+  - "`dhctl` может удалять StorageClass, которыми управляет модуль, при удалении кластера."
+  - "При удалении модуля его финализаторы снимаются со всех поддерживаемых ресурсов, включая существующие объекты `CephStorageClass`, `CephClusterAuthentication` и `VolumeSnapshotClass`, но финализаторы других контроллеров сохраняются."
+security:
+  - "Обновлены Go-зависимости с известными уязвимостями, включая `github.com/go-chi/chi/v5`, `github.com/klauspost/compress` и `golang.org/x/crypto`."
+breaking:
+  - "Теперь требуются Deckhouse версии 1.74 или новее и Kubernetes версии 1.30 или новее; отказы `ValidatingAdmissionPolicy` возвращаются с HTTP 403 вместо прежнего ответа вебхука."
+upgrade_notes:
+  - "Перед обновлением убедитесь, что в кластере работают Deckhouse версии 1.74 или новее и Kubernetes версии 1.30 или новее; вручную переносить admission-политики не нужно, но клиенты должны обрабатывать отказ HTTP 403."
+  - "Во время обновления, пока Helm удаляет старые объекты `ValidatingWebhookConfiguration`, операции с `StorageClass` могут несколько секунд завершаться ошибкой подключения к вебхуку; повторите их."
+  - "Под `controller` должен иметь доступ к мониторам Ceph по портам 6789 и 3300 из сети подов. Иначе подключение станет `Ready=False` с причиной `Unreachable`, его классы будут ждать с причиной `WaitingForDependency`, а через 15 минут сработает алерт `D8CsiCephStorageConnectionNotReady`; существующие тома продолжат работать."
+  - "Классы с `clusterConnectionName`, в том числе созданные `sds-elastic`, сообщают `DeprecatedFieldsInUse`; чтобы убрать условие, замените `clusterConnectionName` на `storageConnectionName` с тем же значением одним изменением."
+docs:
+  - "В FAQ описаны проверка мониторов, причины `Unreachable` и `AuthenticationFailed`, условие `DeprecatedFieldsInUse`, а в примерах используется `storageConnectionName`."
