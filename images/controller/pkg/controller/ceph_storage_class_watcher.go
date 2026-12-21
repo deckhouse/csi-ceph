@@ -263,6 +263,22 @@ func storageClassEngineOptions(reader client.Reader) storageclass.Options {
 	}
 }
 
+// storageClassRecreateOptions are the engine options of reconciling, as opposed
+// to deleting, the StorageClass. A change of an immutable field (parameters,
+// reclaimPolicy, volumeBindingMode) is applied by deleting and creating the
+// StorageClass. Kubernetes reads the StorageClass only to provision and expand
+// volumes, so the existing PersistentVolumes and claims of the class are neither
+// changed nor removed by it. Provisioning and expansion of the class wait while
+// it is absent, which a foreign finalizer or a failed create can stretch over
+// several passes; the provisioner retries a pending claim once the new class is
+// there. So the recreate goes on while the class has volumes, as before the
+// shared engine. Only the deletion of a class in use is refused.
+func storageClassRecreateOptions(reader client.Reader) storageclass.Options {
+	opts := storageClassEngineOptions(reader)
+	opts.DeletionPolicy = storageclass.DeleteAlways
+	return opts
+}
+
 // RunStorageClassEventReconcile reconciles the StorageClass and, if the
 // VolumeSnapshotClass CRD is registered, the VolumeSnapshotClass of one
 // CephStorageClass. reader must be an uncached, cluster-wide reader (for
@@ -327,7 +343,7 @@ func RunStorageClassEventReconcile(ctx context.Context, cl client.Client, reader
 		err = fmt.Errorf("[RunStorageClassEventReconcile] unable to configure a Storage Class for the CephStorageClass %s: %w", cephSC.Name, err)
 		return false, err.Error(), err
 	}
-	outcome, err := storageclass.Reconcile(ctx, cl, desired, opts)
+	outcome, err := storageclass.Reconcile(ctx, cl, desired, storageClassRecreateOptions(reader))
 	shouldRequeue, msg, err := engineResult("StorageClass", cephSC.Name, outcome, err)
 	log.Debug(fmt.Sprintf("ends reconciliataion of StorageClass, name: %s, shouldRequeue: %t, err: %v", cephSC.Name, shouldRequeue, err))
 	if err != nil || shouldRequeue {

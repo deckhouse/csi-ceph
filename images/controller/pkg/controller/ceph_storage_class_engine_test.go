@@ -38,6 +38,7 @@ import (
 	storagev1alpha1 "github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/config"
 	"github.com/deckhouse/sds-common-lib/conditions"
+	"github.com/deckhouse/sds-common-lib/fsreserve"
 	"github.com/deckhouse/sds-common-lib/inuse"
 	"github.com/deckhouse/sds-common-lib/logger"
 )
@@ -138,65 +139,59 @@ func TestStorageClassDeleteIsBlockedWhileInUse(t *testing.T) {
 	}
 }
 
-// TestStorageClassRecreateIsBlockedWhileInUse pins the same protection on the
-// recreate path: an immutable field change (here reclaimPolicy) used to delete
-// and recreate the StorageClass unconditionally. The shared engine's default
-// DeleteWhenUnused policy must refuse it while a PersistentVolume still
-// depends on the existing StorageClass.
-func TestStorageClassRecreateIsBlockedWhileInUse(t *testing.T) {
+// TestStorageClassRecreateGoesOnWhileInUse pins that only the deletion is
+// protected: an annotation that changes StorageClass parameters (here the ext4
+// reserve) recreates the StorageClass even while a PersistentVolume of the class
+// exists, and the PersistentVolume is left as it was. Refusing it left a class in
+// use stuck on the old parameters until its last volume went.
+func TestStorageClassRecreateGoesOnWhileInUse(t *testing.T) {
 	const controllerNamespace = "d8-csi-ceph"
 	ctx := context.Background()
 	log := logger.NewNop()
 
 	cc := readyCephConnection()
-	cephSC := cephClassForConnectionTest()
-	cl := newCephEngineTestClient(t, cephSC, cc)
-
-	if _, _, err := RunStorageClassEventReconcile(ctx, cl, cl, log, cephSC, controllerNamespace, nil); err != nil {
-		t.Fatalf("initial reconcile: %v", err)
+	plain := cephClassForConnectionTest()
+	existing, err := ConfigureStorageClass(plain, controllerNamespace, cc.Spec.ClusterID, nil)
+	if err != nil {
+		t.Fatalf("configuring the storage class: %v", err)
 	}
 
-	original := &v1.StorageClass{}
-	if err := cl.Get(ctx, client.ObjectKey{Name: cephSC.Name}, original); err != nil {
-		t.Fatalf("reading back the StorageClass: %v", err)
-	}
+	reserved := cephClassForConnectionTest()
+	reserved.Annotations = map[string]string{fsreserve.AnnotationKey: "5"}
 
 	pv := &corev1.PersistentVolume{
 		ObjectMeta: metav1.ObjectMeta{Name: "pv-1"},
 		Spec: corev1.PersistentVolumeSpec{
-			StorageClassName: cephSC.Name,
+			StorageClassName: plain.Name,
 			PersistentVolumeSource: corev1.PersistentVolumeSource{
 				CSI: &corev1.CSIPersistentVolumeSource{Driver: CephStorageClassRBDProvisioner},
 			},
 		},
 		Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound},
 	}
-	if err := cl.Create(ctx, pv); err != nil {
-		t.Fatalf("creating the PersistentVolume: %v", err)
-	}
+	cl, writes := newStorageClassUpdateClient(t, existing, cc, reserved, pv)
 
-	cephSC.Spec.ReclaimPolicy = "Retain"
-	if err := cl.Update(ctx, cephSC); err != nil {
-		t.Fatalf("updating the CephStorageClass: %v", err)
-	}
-
-	shouldRequeue, _, err := RunStorageClassEventReconcile(ctx, cl, cl, log, cephSC, controllerNamespace, nil)
-	if !inuse.IsInUse(err) {
-		t.Fatalf("err = %v, want an inuse.Error", err)
-	}
-	if !shouldRequeue {
-		t.Error("shouldRequeue = false, want true")
+	if _, _, err := RunStorageClassEventReconcile(ctx, cl, cl, log, reserved, controllerNamespace, nil); err != nil {
+		t.Fatalf("reconcile while the class is in use: %v", err)
 	}
 
 	sc := &v1.StorageClass{}
-	if err := cl.Get(ctx, client.ObjectKey{Name: cephSC.Name}, sc); err != nil {
+	if err := cl.Get(ctx, client.ObjectKey{Name: reserved.Name}, sc); err != nil {
 		t.Fatalf("reading back the StorageClass: %v", err)
 	}
-	if *sc.ReclaimPolicy != *original.ReclaimPolicy {
-		t.Errorf("reclaimPolicy = %q, want the recreate to have been refused and the original %q kept", *sc.ReclaimPolicy, *original.ReclaimPolicy)
+	if sc.Parameters[fsreserve.ParameterKey] != "5" {
+		t.Errorf("parameter %s = %q, want 5", fsreserve.ParameterKey, sc.Parameters[fsreserve.ParameterKey])
 	}
-	if sc.UID != original.UID {
-		t.Error("the StorageClass was recreated (UID changed) despite being in use")
+	if writes.deletes != 1 || writes.creates != 1 {
+		t.Errorf("deletes = %d, creates = %d, want the class recreated once", writes.deletes, writes.creates)
+	}
+
+	got := &corev1.PersistentVolume{}
+	if err := cl.Get(ctx, client.ObjectKey{Name: pv.Name}, got); err != nil {
+		t.Fatalf("the PersistentVolume must stay: %v", err)
+	}
+	if got.Spec.StorageClassName != plain.Name {
+		t.Errorf("PersistentVolume storageClassName = %q, want %q", got.Spec.StorageClassName, plain.Name)
 	}
 }
 
