@@ -9,7 +9,7 @@ title: "Модуль csi-ceph: примеры"
 Пример конфигурации:
 
 ```yaml
-apiVersion: storage.deckhouse.io/v1alpha1
+apiVersion: storage.deckhouse.io/v1alpha2
 kind: CephClusterConnection
 metadata:
   name: ceph-cluster-1
@@ -38,7 +38,7 @@ d8 k get cephclusterconnection <имя cephclusterconnection>
 Пример конфигурации класса хранилища для томов RBD (RADOS Block Device):
 
 ```yaml
-apiVersion: storage.deckhouse.io/v1alpha1
+apiVersion: storage.deckhouse.io/v1alpha2
 kind: CephStorageClass
 metadata:
   name: ceph-rbd-sc
@@ -46,9 +46,8 @@ spec:
   storageConnectionName: ceph-cluster-1
   reclaimPolicy: Delete
   type: RBD
-  rbd:
-    defaultFSType: ext4
-    pool: ceph-rbd-pool
+  pool: ceph-rbd-pool
+  fsType: ext4
 ```
 
 ### CephFS
@@ -56,7 +55,7 @@ spec:
 Пример конфигурации класса хранилища для томов CephFS (Ceph File System):
 
 ```yaml
-apiVersion: storage.deckhouse.io/v1alpha1
+apiVersion: storage.deckhouse.io/v1alpha2
 kind: CephStorageClass
 metadata:
   name: ceph-fs-sc

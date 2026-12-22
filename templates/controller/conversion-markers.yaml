@@ -1,0 +1,38 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: d8-csi-ceph-conversion-markers
+  {{- include "helm_lib_module_labels" (list . (dict "app" "controller")) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Exact
+    resourceRules:
+      - operations: ["CREATE", "UPDATE"]
+        apiGroups: ["storage.deckhouse.io"]
+        apiVersions: ["v1alpha2"]
+        resources: ["cephclusterconnections", "cephstorageclasses"]
+        scope: Cluster
+  variables:
+    - name: markers
+      expression: '["csi-ceph.storage.deckhouse.io/legacy-connection", "csi-ceph.storage.deckhouse.io/legacy-cluster-authentication-name", "csi-ceph.storage.deckhouse.io/legacy-rbd", "csi-ceph.storage.deckhouse.io/legacy-status"]'
+    - name: annotations
+      expression: 'has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    - name: oldAnnotations
+      expression: 'oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
+  validations:
+    - expression: 'oldObject == null || variables.markers.all(k, (k in variables.annotations) == (k in variables.oldAnnotations) && (!(k in variables.annotations) || variables.annotations[k] == variables.oldAnnotations[k]))'
+      message: "Conversion annotations are maintained by the API server and cannot be changed through v1alpha2."
+      reason: Forbidden
+    - expression: 'oldObject != null || ((!("csi-ceph.storage.deckhouse.io/legacy-connection" in variables.annotations) || variables.annotations["csi-ceph.storage.deckhouse.io/legacy-connection"].matches("^\\{\"clusterConnectionName\":\"[^\"\\\\]+\"\\}$")) && (!("csi-ceph.storage.deckhouse.io/legacy-cluster-authentication-name" in variables.annotations) || size(variables.annotations["csi-ceph.storage.deckhouse.io/legacy-cluster-authentication-name"]) > 0) && (!("csi-ceph.storage.deckhouse.io/legacy-rbd" in variables.annotations) || variables.annotations["csi-ceph.storage.deckhouse.io/legacy-rbd"].matches("^\\{(\"defaultFSType\":\"[^\"\\\\]*\")?(,?\"pool\":\"\")?\\}$")))'
+      message: "The conversion annotations describe a specification that v1alpha1 does not admit. Remove them to create the object from its v1alpha2 fields."
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: d8-csi-ceph-conversion-markers
+  {{- include "helm_lib_module_labels" (list . (dict "app" "controller")) | nindent 2 }}
+spec:
+  policyName: d8-csi-ceph-conversion-markers
+  validationActions: [Deny]

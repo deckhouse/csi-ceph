@@ -89,13 +89,15 @@ Ceph — это масштабируемая распределённая сис
    d8 k -n d8-csi-ceph get pod -owide -w
    ```
 
+1. Дождитесь готовности API `v1alpha2`, как описано в разделе [Custom Resources](/modules/csi-ceph/cr.html): объекты, созданные в этой версии раньше, могут потерять поля.
+
 1. Для настройки подключения к Ceph-кластеру примените ресурс [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection).
 
    Пример команды:
 
    ```yaml
    d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
+   apiVersion: storage.deckhouse.io/v1alpha2
    kind: CephClusterConnection
    metadata:
      name: ceph-cluster-1
@@ -134,7 +136,7 @@ Ceph — это масштабируемая распределённая сис
 
    ```yaml
    d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
+   apiVersion: storage.deckhouse.io/v1alpha2
    kind: CephStorageClass
    metadata:
      name: ceph-rbd-sc
@@ -142,9 +144,8 @@ Ceph — это масштабируемая распределённая сис
      storageConnectionName: ceph-cluster-1
      reclaimPolicy: Delete
      type: RBD
-     rbd:
-       defaultFSType: ext4
-       pool: ceph-rbd-pool
+     pool: ceph-rbd-pool
+     fsType: ext4
    EOF
    ```
 
@@ -152,7 +153,7 @@ Ceph — это масштабируемая распределённая сис
 
    ```yaml
    d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
+   apiVersion: storage.deckhouse.io/v1alpha2
    kind: CephStorageClass
    metadata:
      name: ceph-fs-sc

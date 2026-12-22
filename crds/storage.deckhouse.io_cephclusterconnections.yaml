@@ -190,3 +190,160 @@ spec:
     storage: true
     subresources:
       status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="BackendReady")].status
+      name: Backend
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    - jsonPath: .spec.monitors
+      name: Address
+      type: string
+    - description: The age of this resource
+      jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: Ceph cluster connection parameters.
+        properties:
+          spec:
+            properties:
+              cephFS:
+                description: CephFS specific parameters (Cluster wide).
+                properties:
+                  subvolumeGroup:
+                    description: CephFS subvolume group name.
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: Value is immutable.
+                      rule: self == oldSelf
+                type: object
+              clusterID:
+                description: |-
+                  Ceph cluster FSID/UUID.
+
+                  Use `ceph fsid` to get Ceph cluster FSID/UUID.
+                type: string
+                x-kubernetes-validations:
+                - message: The clusterID field is immutable.
+                  rule: self == oldSelf
+              monitors:
+                description: |-
+                  List of ceph-mon IP addresses in the format `10.0.0.10:6789`.
+
+                  Use port 6789: if only port 3300 is listed, CephFS volumes are not mounted. Port 3300 must be open as well when
+                  the monitors have msgr2 enabled.
+                items:
+                  type: string
+                type: array
+              userID:
+                description: Ceph user name.
+                type: string
+              userKey:
+                description: |-
+                  Ceph user key.
+
+                  If the caller is not allowed to read the `cephclusterconnections/sensitive` subresource, the API returns `<omitted>` instead of the value.
+                minLength: 1
+                type: string
+                x-kubernetes-sensitive-data: true
+            required:
+            - clusterID
+            - monitors
+            - userID
+            - userKey
+            type: object
+          status:
+            description: Displays current information about the resources managed
+              by the CephClusterConnection custom resource.
+            properties:
+              conditions:
+                description: 'The latest observations of the resource state. Condition
+                  types: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`.'
+                items:
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        Timestamp of the last status transition for this condition. It is not bumped
+                        when only the reason or the message changes.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Human-readable explanation of the current status.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: The value of `metadata.generation` this condition
+                        was set against.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        Machine-readable reason for the current status, suitable for log filtering
+                        and alerting.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: Current status of the condition.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: |-
+                        Condition type. `ConfigApplied` is `True` once the Secret and the CSI ConfigMap entry of the
+                        connection are in place. `BackendReady` is `True` when the monitors in `spec.monitors` accepted the
+                        key of `spec.userID` and answered a read-only request on the last probe, and `False` with the
+                        reason `Unreachable` or `AuthenticationFailed` when they did not; the controller probes every 5
+                        minutes and after a change of the spec, at most once a minute. `Ready` is `True` when both are
+                        `True`, and otherwise carries the reason of the first that is not; while the connection is being
+                        deleted it is `False` with `PersistentVolumesExist` or `VolumeSnapshotContentsExist` as long as
+                        volumes or snapshots need its Secret. `ClusterConfigConflict` is `True` when some volumes of the
+                        connection need another user or subvolume group than the config.json entry of the cluster holds;
+                        it does not affect `Ready`. The condition is absent until the controller has processed the
+                        resource for the first time.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: |-
+                  The value of `metadata.generation` the controller has last acted on. When it trails
+                  `metadata.generation`, the controller has not yet processed the latest spec, and the
+                  conditions below still describe the previous one.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: The spec.cephFS field is immutable (cannot be added, removed, or
+            changed).
+          rule: oldSelf == null || (has(self.spec.cephFS) == has(oldSelf.spec.cephFS)
+            && (!has(self.spec.cephFS) || self.spec.cephFS == oldSelf.spec.cephFS))
+    served: true
+    storage: false
+    subresources:
+      status: {}

@@ -89,13 +89,15 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    d8 k -n d8-csi-ceph get pod -owide -w
    ```
 
+1. Wait until the `v1alpha2` API is ready, as described in [Custom Resources](/modules/csi-ceph/cr.html): objects created in this version earlier can lose fields.
+
 1. To configure the connection to the Ceph cluster, apply the [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) resource.
 
    Example command:
 
    ```shell
    d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
+   apiVersion: storage.deckhouse.io/v1alpha2
    kind: CephClusterConnection
    metadata:
      name: ceph-cluster-1
@@ -134,7 +136,7 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
 
    ```shell
    d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
+   apiVersion: storage.deckhouse.io/v1alpha2
    kind: CephStorageClass
    metadata:
      name: ceph-rbd-sc
@@ -142,9 +144,8 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
      storageConnectionName: ceph-cluster-1
      reclaimPolicy: Delete
      type: RBD
-     rbd:
-       defaultFSType: ext4
-       pool: ceph-rbd-pool
+     pool: ceph-rbd-pool
+     fsType: ext4
    EOF
    ```
 
@@ -152,7 +153,7 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
 
    ```shell
    d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
+   apiVersion: storage.deckhouse.io/v1alpha2
    kind: CephStorageClass
    metadata:
      name: ceph-fs-sc

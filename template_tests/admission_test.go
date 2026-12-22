@@ -65,9 +65,6 @@ func TestAdmissionPolicies(t *testing.T) {
 					if !strings.HasSuffix(file, ".yaml") {
 						continue
 					}
-					if strings.Contains(strings.ToLower(content), "webhook") {
-						t.Errorf("webhook leftover in %s", file)
-					}
 					for _, manifest := range releaseutil.SplitManifests(content) {
 						var obj object
 						if err := yaml.Unmarshal([]byte(manifest), &obj); err != nil {
@@ -87,10 +84,10 @@ func TestAdmissionPolicies(t *testing.T) {
 						bindings++
 					}
 				}
-				if policies != 2 || bindings != 2 {
+				if policies != 3 || bindings != 3 {
 					t.Fatalf("policies=%d bindings=%d", policies, bindings)
 				}
-				for _, name := range []string{"d8-csi-ceph-storage-class-guard", "d8-csi-ceph-cephstorageclasses-name-conflict"} {
+				for _, name := range []string{"d8-csi-ceph-storage-class-guard", "d8-csi-ceph-cephstorageclasses-name-conflict", "d8-csi-ceph-conversion-markers"} {
 					policy := find(t, objects, "ValidatingAdmissionPolicy", name)
 					if policy["apiVersion"] != "admissionregistration.k8s.io/v1" || field(policy, "spec", "failurePolicy") != "Fail" {
 						t.Fatalf("invalid policy %s", name)
@@ -126,6 +123,10 @@ func TestAdmissionPolicies(t *testing.T) {
 					if !strings.Contains(conditions["non-exempt-user"], want) {
 						t.Fatalf("guard policy does not exempt %s", want)
 					}
+				}
+				rule := field(find(t, objects, "ValidatingAdmissionPolicy", "d8-csi-ceph-cephstorageclasses-name-conflict"), "spec", "matchConstraints", "resourceRules").([]any)[0].(object)
+				if versions := rule["apiVersions"].([]any); len(versions) != 1 || versions[0] != "*" {
+					t.Fatalf("name conflict policy covers only %v", versions)
 				}
 				conflict := field(find(t, objects, "ValidatingAdmissionPolicy", "d8-csi-ceph-cephstorageclasses-name-conflict"), "spec", "validations").([]any)[0].(object)["expression"].(string)
 				for _, want := range []string{"cephfs.csi.ceph.com", "rbd.csi.ceph.com"} {

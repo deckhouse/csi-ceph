@@ -39,7 +39,7 @@ root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 # Resolved against the working directory, which has to sit inside the module that
 # holds the API types. controller-gen takes a semicolon-separated list.
-api_paths="./v1alpha1"
+api_paths="./v1alpha1;./v1alpha2"
 
 tools_dir=$(mktemp -d)
 # Registered before the second mktemp so a failure there does not leak the first
@@ -92,6 +92,9 @@ GOWORK=off go -C "${root_dir}/hack/tools" build -o "${tools_dir}" \
     github.com/deckhouse/deckhouse/pkg/crd-enricher/cmd/crd-enricher
 
 cd "${root_dir}/api"
+
+"${tools_dir}/controller-gen" \
+    object:headerFile="${root_dir}/hack/boilerplate.txt",year=2026 paths="./v1alpha2"
 
 echo "Rendering the CRDs"
 "${tools_dir}/controller-gen" crd:crdVersions=v1 \

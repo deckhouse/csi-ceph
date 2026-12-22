@@ -38,6 +38,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/deckhouse/csi-ceph/api/v1alpha1"
+	"github.com/deckhouse/csi-ceph/images/controller/internal/conversion"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/cephconn"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/config"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/controller"
@@ -129,6 +130,11 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("successfully created kubernetes manager")
+
+	if err = conversion.Register(mgr); err != nil {
+		log.Error("unable to configure CRD conversion", logger.Err(err))
+		os.Exit(1)
+	}
 
 	if _, err = controller.RunCephStorageClassWatcherController(mgr, *cfgParams, baseLog.Named(controller.CephStorageClassCtrlName)); err != nil {
 		log.Error("unable to run the controller", logger.Err(err), slog.String("controller", controller.CephStorageClassCtrlName))

@@ -92,7 +92,7 @@ d8 k annotate cephstorageclass <name> storage.deckhouse.io/ext4-reserved-percent
 
 The value is a whole number of percent between 0 and 50; an invalid one leaves the CephStorageClass with `Ready=False` and the reason in its status, instead of breaking volume creation later.
 
-The reserve applies only to volumes created after the annotation was set — filesystems that already exist keep the reserve they were created with. It is meaningful for RBD only: CephFS volumes are subdirectories of an existing filesystem and are never formatted, so the annotation is ignored on a CephFS class. Nor does it apply to a volume whose `defaultFSType` is XFS, which keeps no blocks for the superuser.
+The reserve applies only to volumes created after the annotation was set — filesystems that already exist keep the reserve they were created with. It is meaningful for RBD only: CephFS volumes are subdirectories of an existing filesystem and are never formatted, so the annotation is ignored on a CephFS class. Nor does it apply to a volume whose `fsType` (`rbd.defaultFSType` in `v1alpha1`) is XFS, which keeps no blocks for the superuser.
 
 Changing the annotation makes the controller recreate the StorageClass, because `parameters` of an existing StorageClass are immutable in Kubernetes. Existing volumes and PVCs are not affected.
 
@@ -230,10 +230,10 @@ The controller exports the same as the `csi_ceph_resource_ready` metric. When `R
 | Connection | `Unreachable` | The probe could not reach the monitors or timed out. With a wrong `userKey`, librados can return `ETIMEDOUT` (`ret=-110, Connection timed out`) instead of an explicit authentication error. | Check `spec.monitors` and that the `controller` pod of the module reaches the monitors on ports 6789 and 3300; see the [network requirements](/modules/csi-ceph/#network-requirements). If the monitors are reachable, compare `userKey` with `ceph auth get-key client.<userID>`. |
 | Connection | `AuthenticationFailed` | The monitors answered and refused the user: a wrong `userKey`, an unknown `userID`, or mon caps that do not allow reading (`rados: ret=-1, Operation not permitted` or `ret=-13, Permission denied` in the message). | Compare the key with `ceph auth get-key client.<userID>` and the caps with the [examples](#examples-of-permissions-caps-for-ceph-users). |
 | Connection | `ReconcileFailed` | The controller could not write the Secret or the CSI ConfigMap entry of the connection. | The message and the controller log have the error: `d8 k -n d8-csi-ceph logs deploy/controller -c controller`. |
-| Class | `WaitingForDependency` | The connection in `spec.storageConnectionName` (or `spec.clusterConnectionName`) does not exist or is not `Ready`. The message names the connection and its reason. The StorageClass and the VolumeSnapshotClass are still created and updated while the connection exists. | Fix the connection first: its own reason and alert name the cause. The class turns `Ready=True` as soon as the connection does. |
+| Class | `WaitingForDependency` | The connection in `spec.storageConnectionName` (or `spec.clusterConnectionName` in `v1alpha1`) does not exist or is not `Ready`. The message names the connection and its reason. The StorageClass and the VolumeSnapshotClass are still created and updated while the connection exists. | Fix the connection first: its own reason and alert name the cause. The class turns `Ready=True` as soon as the connection does. |
 | Class | `ReconcileFailed` | The StorageClass or the VolumeSnapshotClass could not be created or updated: a StorageClass of the same name is not managed by the module, or the API request failed. | Read the message. Remove the StorageClass that is in the way. |
 
-`CephStorageClass` also publishes the `DeprecatedFieldsInUse` condition. It is `True` when the class spec sets a field that has been replaced: `clusterConnectionName` (reason `ClusterConnectionNameDeprecated`, use `storageConnectionName`) or `clusterAuthenticationName` (reason `ClusterAuthenticationNameDeprecated`, the field is ignored). It does not affect `Ready`. To move to the new field, replace `clusterConnectionName` with `storageConnectionName` of the same value in one change: the connection of a class cannot be changed, and the API rejects a spec with both fields.
+`CephStorageClass` also publishes the `DeprecatedFieldsInUse` condition. It is `True` when the class, as `v1alpha1` stores it, sets a field that has been replaced: `clusterConnectionName` (reason `ClusterConnectionNameDeprecated`, use `storageConnectionName`) or `clusterAuthenticationName` (reason `ClusterAuthenticationNameDeprecated`, the field is ignored). It does not affect `Ready`. To move to the new field, replace `clusterConnectionName` with `storageConnectionName` of the same value in one change: the connection of a class cannot be changed, and the API rejects a spec with both fields. These fields exist only in `v1alpha1`, so make the change through `cephstorageclasses.v1alpha1.storage.deckhouse.io`: applying a `v1alpha2` manifest to such a class does not change the field the connection is stored in.
 
 ## Why is a CephClusterConnection not deleted?
 
@@ -454,10 +454,10 @@ To find the closed port:
    d8 k get cephclusterconnections -o custom-columns=NAME:.metadata.name,CLUSTER:.spec.clusterID,USER:.spec.userID,READY:'.status.conditions[?(@.type=="Ready")].status'
    ```
 
-1. Remove `clusterAuthenticationName` from the manifests of the classes that still set it. The field can be changed on an existing class:
+1. Remove `clusterAuthenticationName` from the manifests of the classes that still set it. The field can be changed on an existing class. It exists only in `v1alpha1`, so the command names that version, and the manifests must be applied in it:
 
    ```shell
-   d8 k get cephstorageclasses -o json | jq -r '.items[] | select(.spec.clusterAuthenticationName) | .metadata.name'
+   d8 k get cephstorageclasses.v1alpha1.storage.deckhouse.io -o json | jq -r '.items[] | select(.spec.clusterAuthenticationName) | .metadata.name'
    ```
 
 1. If the `D8CsiCephStorageClassCephClusterAuthenticationNotMigrated` alert fires, find the classes with the label a failed migration left, check that they are `Ready` and that their volumes are created and mounted, then remove the label from each `CephStorageClass`. The controller copies the labels of a class to its StorageClass, so the label goes from both:

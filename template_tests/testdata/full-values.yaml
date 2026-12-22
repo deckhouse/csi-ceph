@@ -1,5 +1,9 @@
 csiCeph:
   internal:
+    customWebhookCert:
+      ca: test-ca
+      crt: test-cert
+      key: test-key
     controllerMetricsPort: 8080
     controllerMetricsProxyPort: 8080
     pythonVersions: []

@@ -92,7 +92,7 @@ d8 k annotate cephstorageclass <name> storage.deckhouse.io/ext4-reserved-percent
 
 Значение — целое число процентов от 0 до 50; при некорректном значении у CephStorageClass будет `Ready=False` с причиной в статусе, а не ломает создание томов позже.
 
-Резерв применяется только к томам, созданным после установки аннотации: уже существующие файловые системы сохраняют тот резерв, с которым были созданы. Аннотация имеет смысл только для RBD: тома CephFS — это подкаталоги уже существующей файловой системы, они не форматируются, поэтому на классе CephFS аннотация игнорируется. Не действует она и на тома с `defaultFSType: xfs` — XFS не резервирует блоки под суперпользователя.
+Резерв применяется только к томам, созданным после установки аннотации: уже существующие файловые системы сохраняют тот резерв, с которым были созданы. Аннотация имеет смысл только для RBD: тома CephFS — это подкаталоги уже существующей файловой системы, они не форматируются, поэтому на классе CephFS аннотация игнорируется. Не действует она и на тома с `fsType: xfs` (`rbd.defaultFSType` в `v1alpha1`) — XFS не резервирует блоки под суперпользователя.
 
 Изменение аннотации приводит к пересозданию StorageClass контроллером, поскольку поле `parameters` у существующего StorageClass в Kubernetes иммутабельно. На уже созданные тома и PVC это не влияет.
 
@@ -230,10 +230,10 @@ d8 k get cephclusterconnection <имя> -o jsonpath='{.status.conditions[?(@.typ
 | Подключение | `Unreachable` | Мониторы недоступны или истёк тайм-аут проверки. При неверном `userKey` библиотека librados может вернуть `ETIMEDOUT` (`ret=-110, Connection timed out`) вместо явного отказа в аутентификации. | Проверьте `spec.monitors` и доступность мониторов по портам 6789 и 3300 для пода `controller` модуля, см. [сетевые требования](/modules/csi-ceph/#сетевые-требования). Если мониторы доступны, сравните `userKey` с выводом `ceph auth get-key client.<userID>`. |
 | Подключение | `AuthenticationFailed` | Мониторы ответили и отказали пользователю: неверный `userKey`, неизвестный `userID` или mon caps, которые не разрешают чтение (в сообщении `rados: ret=-1, Operation not permitted` или `ret=-13, Permission denied`). | Сравните ключ с `ceph auth get-key client.<userID>`, а caps — с [примерами](#разрешения-caps-для-пользователей-в-ceph). |
 | Подключение | `ReconcileFailed` | Контроллер не смог записать секрет или запись CSI ConfigMap подключения. | Ошибка — в сообщении и в логе контроллера: `d8 k -n d8-csi-ceph logs deploy/controller -c controller`. |
-| Класс | `WaitingForDependency` | Подключения из `spec.storageConnectionName` (или `spec.clusterConnectionName`) нет или оно не `Ready`. В сообщении — имя подключения и его причина. Пока подключение существует, StorageClass и VolumeSnapshotClass всё равно создаются и обновляются. | Сначала исправьте подключение: его собственная причина и алерт называют источник проблемы. Класс станет `Ready=True`, как только подключение станет `Ready=True`. |
+| Класс | `WaitingForDependency` | Подключения из `spec.storageConnectionName` (или `spec.clusterConnectionName` в `v1alpha1`) нет или оно не `Ready`. В сообщении — имя подключения и его причина. Пока подключение существует, StorageClass и VolumeSnapshotClass всё равно создаются и обновляются. | Сначала исправьте подключение: его собственная причина и алерт называют источник проблемы. Класс станет `Ready=True`, как только подключение станет `Ready=True`. |
 | Класс | `ReconcileFailed` | Не удалось создать или обновить StorageClass или VolumeSnapshotClass: StorageClass с тем же именем не управляется модулем или запрос к API завершился ошибкой. | Прочитайте сообщение. Уберите мешающий StorageClass. |
 
-`CephStorageClass` публикует ещё условие `DeprecatedFieldsInUse`. Оно `True`, если в спецификации класса заполнено поле, которое заменено другим: `clusterConnectionName` (причина `ClusterConnectionNameDeprecated`, используйте `storageConnectionName`) или `clusterAuthenticationName` (причина `ClusterAuthenticationNameDeprecated`, поле не используется). На `Ready` оно не влияет. Чтобы перейти на новое поле, замените `clusterConnectionName` на `storageConnectionName` с тем же значением одним изменением: подключение класса менять нельзя, а заполнить оба поля сразу не позволяет проверка API.
+`CephStorageClass` публикует ещё условие `DeprecatedFieldsInUse`. Оно `True`, если в классе в том виде, в котором его хранит `v1alpha1`, заполнено поле, которое заменено другим: `clusterConnectionName` (причина `ClusterConnectionNameDeprecated`, используйте `storageConnectionName`) или `clusterAuthenticationName` (причина `ClusterAuthenticationNameDeprecated`, поле не используется). На `Ready` оно не влияет. Чтобы перейти на новое поле, замените `clusterConnectionName` на `storageConnectionName` с тем же значением одним изменением: подключение класса менять нельзя, а заполнить оба поля сразу не позволяет проверка API. Эти поля есть только в `v1alpha1`, поэтому вносите изменение через `cephstorageclasses.v1alpha1.storage.deckhouse.io`: применение манифеста `v1alpha2` к такому классу не меняет поле, в котором хранится подключение.
 
 ## Почему не удаляется CephClusterConnection?
 
@@ -454,10 +454,10 @@ d8 k get events -A --field-selector reason=RBDImageNotWatched
    d8 k get cephclusterconnections -o custom-columns=NAME:.metadata.name,CLUSTER:.spec.clusterID,USER:.spec.userID,READY:'.status.conditions[?(@.type=="Ready")].status'
    ```
 
-1. Удалите `clusterAuthenticationName` из манифестов классов, в которых оно ещё задано. Поле можно менять у существующего класса:
+1. Удалите `clusterAuthenticationName` из манифестов классов, в которых оно ещё задано. Поле можно менять у существующего класса. Оно есть только в `v1alpha1`, поэтому в команде указана эта версия, и применять манифесты нужно в ней:
 
    ```shell
-   d8 k get cephstorageclasses -o json | jq -r '.items[] | select(.spec.clusterAuthenticationName) | .metadata.name'
+   d8 k get cephstorageclasses.v1alpha1.storage.deckhouse.io -o json | jq -r '.items[] | select(.spec.clusterAuthenticationName) | .metadata.name'
    ```
 
 1. Если срабатывает алерт `D8CsiCephStorageClassCephClusterAuthenticationNotMigrated`, найдите классы с меткой, которую оставила неудачная миграция, проверьте, что они в состоянии `Ready`, а их тома создаются и монтируются, и снимите метку с каждого `CephStorageClass`. Контроллер копирует метки класса в его StorageClass, поэтому метка уйдёт с обоих:

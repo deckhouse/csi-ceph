@@ -9,7 +9,7 @@ The [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) res
 Example configuration:
 
 ```yaml
-apiVersion: storage.deckhouse.io/v1alpha1
+apiVersion: storage.deckhouse.io/v1alpha2
 kind: CephClusterConnection
 metadata:
   name: ceph-cluster-1
@@ -38,7 +38,7 @@ The [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resource defi
 Example of a StorageClass configuration for RBD (RADOS Block Device) volumes:
 
 ```yaml
-apiVersion: storage.deckhouse.io/v1alpha1
+apiVersion: storage.deckhouse.io/v1alpha2
 kind: CephStorageClass
 metadata:
   name: ceph-rbd-sc
@@ -46,9 +46,8 @@ spec:
   storageConnectionName: ceph-cluster-1
   reclaimPolicy: Delete
   type: RBD
-  rbd:
-    defaultFSType: ext4
-    pool: ceph-rbd-pool
+  pool: ceph-rbd-pool
+  fsType: ext4
 ```
 
 ### CephFS
@@ -56,7 +55,7 @@ spec:
 Example of a StorageClass configuration for CephFS (Ceph File System) volumes:
 
 ```yaml
-apiVersion: storage.deckhouse.io/v1alpha1
+apiVersion: storage.deckhouse.io/v1alpha2
 kind: CephStorageClass
 metadata:
   name: ceph-fs-sc

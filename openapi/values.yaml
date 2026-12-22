@@ -6,6 +6,17 @@ properties:
     type: object
     default: {}
     properties:
+      customWebhookCert:
+        type: object
+        default: {}
+        x-required-for-helm: [crt, key, ca]
+        properties:
+          crt:
+            type: string
+          key:
+            type: string
+          ca:
+            type: string
       pythonVersions:
         type: array
         default: []

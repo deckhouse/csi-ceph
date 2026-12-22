@@ -1,3 +1,7 @@
+{{- $webhookCert := dict "valuesKey" "csiCeph" "webhookCertPath" "internal.customWebhookCert" }}
+{{ include "helm_lib_module_webhook_certs_secret" (list . $webhookCert) }}
+{{ include "helm_lib_module_webhook_service" (list . (dict)) }}
+
 {{- /* StorageClass label ignored prefixes: system list (hardcoded in internal values) +
        user-configurable list from ModuleConfig. Comma-joined for the controller. */ -}}
 {{- $systemIgnoredPrefixes := default (list) .Values.csiCeph.internal.storageClassLabelIgnoredPrefixesSystem }}
@@ -9,11 +13,15 @@
   "controllerMetricsPort" (int .Values.csiCeph.internal.controllerMetricsPort)
   "controllerMetricsProxyPort" (int .Values.csiCeph.internal.controllerMetricsProxyPort)
   "controllerMetricsInProcessAuthorization" true
+  "webhookEnabled" true
+  "webhooksInController" true
+  "webhookCertPath" "internal.customWebhookCert"
   "onMasterNode" true
   "podSecurityContext" "deckhouse"
   "additionalControllerEnvs" (list
     (dict "name" "STORAGE_CLASS_LABEL_IGNORED_PREFIXES" "value" (join "," $ignoredPrefixes))
     (dict "name" "MS_CRC_DATA" "value" (.Values.csiCeph.msCrcData | toString))
+    (dict "name" "POD_WEBHOOK_CA_CHECKSUM" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.annotations['checksum/ca']")))
   )
 }}
 {{ include "helm_lib_module_controller_manifests" (list . $config) }}

@@ -332,3 +332,280 @@ spec:
     storage: true
     subresources:
       status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    - jsonPath: .spec.storageConnectionName
+      name: Connection
+      type: string
+    - jsonPath: .spec.pool
+      name: Pool
+      type: string
+    - jsonPath: .status.capacity.freeOnDisk
+      name: Free on disk
+      priority: 1
+      type: string
+    - description: The age of this resource
+      jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: CephStorageClass is a Kubernetes Custom Resource that defines
+          a configuration for a Kubernetes Storage class.
+        properties:
+          spec:
+            description: Defines the StorageClass configuration.
+            properties:
+              cephFS:
+                description: CephFS specific parameters.
+                properties:
+                  fsName:
+                    description: Name of the CephFS file system.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: Value is immutable.
+                      rule: self == oldSelf || oldSelf == ""
+                type: object
+              fsType:
+                description: |-
+                  File system the volumes of an `RBD` class are formatted with, `ext4` when not set. Not allowed for the `CephFS`
+                  type. Immutable.
+                type: string
+              pool:
+                description: Name of the RBD pool. Required for the `RBD` type and
+                  not allowed for the `CephFS` type. Immutable.
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable.
+                  rule: self == oldSelf || oldSelf == ""
+              reclaimPolicy:
+                description: |-
+                  The storage class's reclaim policy. Might be:
+                  - Delete (If the Persistent Volume Claim is deleted, deletes the Persistent Volume and its associated storage as well)
+                  - Retain (If the Persistent Volume Claim is deleted, remains the Persistent Volume and its associated storage)
+                enum:
+                - Delete
+                - Retain
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable.
+                  rule: self == oldSelf
+              storageConnectionName:
+                description: Name of the CephClusterConnection custom resource. Immutable.
+                minLength: 1
+                type: string
+              type:
+                description: |-
+                  The type of the storage class. Might be:
+                  - CephFS
+                  - RBD (Rados Block Device)
+                enum:
+                - CephFS
+                - RBD
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable.
+                  rule: self == oldSelf
+            required:
+            - reclaimPolicy
+            - type
+            type: object
+            x-kubernetes-validations:
+            - message: Field 'cephFS.fsName' is required for 'CephFS' type.
+              rule: self.type != "CephFS" || (has(self.cephFS) && has(self.cephFS.fsName)
+                && self.cephFS.fsName != "")
+            - message: Field 'pool' is forbidden for 'CephFS' type.
+              rule: self.type != "CephFS" || !has(self.pool)
+            - message: Field 'fsType' is forbidden for 'CephFS' type.
+              rule: self.type != "CephFS" || !has(self.fsType)
+            - message: Field 'pool' is required for 'RBD' type.
+              rule: self.type != "RBD" || (has(self.pool) && self.pool != "")
+            - message: Field 'cephFS' is forbidden for 'RBD' type.
+              rule: self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.fsName)
+                || self.cephFS.fsName == ""
+            - message: Field 'storageConnectionName' is required.
+              rule: has(self.storageConnectionName)
+            - message: 'The connection is immutable: ''storageConnectionName'' must
+                keep its value.'
+              rule: '(has(self.storageConnectionName) ? self.storageConnectionName
+                : "") == (has(oldSelf.storageConnectionName) ? oldSelf.storageConnectionName
+                : "")'
+            - fieldPath: .fsType
+              message: Value is immutable.
+              rule: '!has(oldSelf.fsType) || oldSelf.fsType == "" || (has(self.fsType)
+                ? self.fsType : "ext4") == oldSelf.fsType'
+          status:
+            description: Displays current information about the Storage Class.
+            properties:
+              capacity:
+                description: |-
+                  Space of the RBD pool the class provisions in, as `ceph df` reports it. Set for an `RBD` class only. The
+                  controller reads the pool once a minute and writes the figures when one of them moves by more than 1% of the
+                  size, when the number of images in the RBD trash or the quota changes, and at least every 5 minutes.
+                properties:
+                  allocated:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Sum of the provisioned sizes of the volumes and snapshots this Kubernetes cluster keeps in the pool: the capacity
+                      of every PersistentVolume and the restore size of every VolumeSnapshotContent of the pool. A snapshot and a volume
+                      restored from it count at the full size of their source, though they share data with it. Volumes of other
+                      clients of the pool are not counted. Refreshed every 10 minutes.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  freeByQuota:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Data the pool can still take within its quota: the smaller of the quota minus used and freeOnDisk, rounded
+                      down to MiB. Absent when the pool has no quota.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  freeOnDisk:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Data the pool can still take, before replication (`MAX AVAIL` of `ceph df`), rounded down to MiB: what the
+                      fullest OSD of the pool's CRUSH rule leaves before the full ratio. Pools on the same OSDs share it, and the
+                      quota of the pool does not lower it.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  heldByDeleted:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Data of deleted volumes the pool still keeps: what the images in the RBD trash of the pool still hold, before
+                      replication, with the data of their snapshots, rounded down to MiB. Part of `used`. Absent when an image in the
+                      trash could not be measured. Refreshed every 10 minutes.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  imagesInTrash:
+                    description: |-
+                      Number of images in the RBD trash of the pool. The driver moves the image of a deleted volume there,
+                      and the image keeps its data while a snapshot or a volume cloned from it still depends on it.
+                      `capacity` is written only after the trash was listed, so an absent field means zero images.
+                    format: int32
+                    type: integer
+                  pool:
+                    description: Name of the RBD pool.
+                    maxLength: 253
+                    type: string
+                  quota:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Byte quota of the pool. Absent when the pool has
+                      none.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Used plus freeOnDisk.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  updatedAt:
+                    description: When the figures were read from Ceph.
+                    format: date-time
+                    type: string
+                  used:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Data stored in the pool, before replication (`STORED` of `ceph df`), rounded down to MiB. It includes the
+                      volumes, their snapshots, the volumes restored from snapshots and the images in the RBD trash. Data a
+                      restored volume shares with its snapshot is counted once.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                required:
+                - freeOnDisk
+                - pool
+                - size
+                - updatedAt
+                - used
+                type: object
+              conditions:
+                description: 'The latest observations of the resource state. Condition
+                  types: `Ready`, `DeprecatedFieldsInUse`.'
+                items:
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        Timestamp of the last status transition for this condition. It is not bumped
+                        when only the reason or the message changes.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Human-readable explanation of the current status.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: The value of `metadata.generation` this condition
+                        was set against.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        Machine-readable reason for the current status, suitable for log filtering
+                        and alerting.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: Current status of the condition.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: |-
+                        Condition type. `Ready` is `True` once the StorageClass and the
+                        VolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile
+                        pass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the
+                        resource, as `v1alpha1` stores it, sets `clusterConnectionName` or `clusterAuthenticationName`;
+                        the message names them and what to do; it does not affect `Ready`. The condition is absent until the controller has processed the
+                        resource for the first time.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: |-
+                  The value of `metadata.generation` the controller has last acted on. When it trails
+                  `metadata.generation`, the controller has not yet processed the latest spec, and the
+                  conditions below still describe the previous one.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}

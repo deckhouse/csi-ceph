@@ -89,3 +89,86 @@ spec:
                       message:
                         description: |
                           Человекочитаемое пояснение текущего статуса.
+    - name: v1alpha2
+      schema:
+        openAPIV3Schema:
+          description: |
+            Параметры подключения к кластеру Ceph.
+          properties:
+            spec:
+              properties:
+                clusterID:
+                  description: |
+                    FSID/UUID кластера Ceph.
+
+                    Используйте `ceph fsid`, чтобы получить FSID/UUID кластера Ceph.
+                userID:
+                  description: |
+                    Имя пользователя Ceph.
+                userKey:
+                  description: |
+                    Ключ пользователя Ceph.
+
+                    Если у вызывающей стороны нет прав на подресурс `cephclusterconnections/sensitive`, API возвращает `<omitted>` вместо значения.
+                monitors:
+                  description: |
+                    Список IP-адресов ceph-mon в формате `10.0.0.10:6789`.
+
+                    Используйте порт 6789: если указан только порт 3300, тома CephFS не монтируются. Если на мониторах включён msgr2, порт 3300 тоже должен быть открыт.
+                cephFS:
+                  description: |
+                    Особые параметры CephFS (применяются ко всему кластеру).
+                  properties:
+                    subvolumeGroup:
+                      description: |
+                        Имя CephFS subvolumegroup.
+
+                        Используйте `ceph fs subvolumegroup help` для работы с cephfs subvolumegroup.
+
+                        При отсутствии параметра, по-умолчанию используется subvolumegroup `csi`.
+            status:
+              description: |
+                Отображает текущую информацию о ресурсах, управляемых пользовательским ресурсом CephClusterConnection.
+              properties:
+                observedGeneration:
+                  description: |
+                    Значение `metadata.generation`, которое контроллер обработал последним. Если оно
+                    отстаёт от `metadata.generation`, значит контроллер ещё не обработал последнее
+                    изменение спецификации, и условия ниже описывают предыдущее состояние.
+                conditions:
+                  description: |
+                    Последние наблюдения состояния ресурса. Типы условий: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`.
+                  items:
+                    properties:
+                      type:
+                        description: |
+                          Тип условия. `ConfigApplied` принимает значение `True`, когда секрет и запись
+                          в ConfigMap для CSI созданы. `BackendReady` равно `True`, если при последней
+                          проверке мониторы из `spec.monitors` приняли ключ пользователя `spec.userID`
+                          и ответили на запрос только для чтения, и `False` с причиной `Unreachable` или
+                          `AuthenticationFailed`, если нет; контроллер проверяет мониторы раз в 5 минут
+                          и после изменения спецификации, не чаще раза в минуту. `Ready` равно `True`,
+                          когда `True` оба условия, иначе несёт причину первого из них, которое не `True`;
+                          пока подключение удаляется, `Ready` равно `False` с причиной
+                          `PersistentVolumesExist` или `VolumeSnapshotContentsExist`, пока его секрет
+                          нужен томам или снимкам. `ClusterConfigConflict` равно `True`, если части томов
+                          подключения нужен другой пользователь или другая группа подтомов, чем в записи
+                          config.json кластера; на `Ready` оно не влияет. Пока контроллер не обработал
+                          ресурс в первый раз, условие отсутствует.
+                      status:
+                        description: |
+                          Текущий статус условия.
+                      observedGeneration:
+                        description: |
+                          Значение `metadata.generation`, для которого это условие было выставлено.
+                      lastTransitionTime:
+                        description: |
+                          Время последней смены статуса этого условия. Не обновляется, если изменились
+                          только `reason` или `message`.
+                      reason:
+                        description: |
+                          Машиночитаемая причина текущего статуса, пригодная для фильтрации логов
+                          и алертинга.
+                      message:
+                        description: |
+                          Человекочитаемое пояснение текущего статуса.
