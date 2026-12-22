@@ -15,7 +15,8 @@ config:
       - SVACE_ENABLED
     allowUncommittedFiles:
       - "base_images.yml"
-      - ".werf/ssdlc-svace.tmpl"
+  allowUncommittedTemplates:
+    - ".werf/ssdlc-svace.tmpl"
   secrets:
     allowValueIds:
       - GOPROXY

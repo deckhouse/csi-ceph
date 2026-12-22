@@ -10,6 +10,7 @@
   {{- $_ := set $ctx "MODULE_EDITION" $.MODULE_EDITION }}
   {{- $_ := set $ctx "SVACE_ENABLED" (env "SVACE_ENABLED" "false") }}
   {{- $_ := set $ctx "SVACE_PROJECT_PREFIX" "csi-ceph" }}
+  {{- $_ := set $ctx "SvaceBuildOptions" "--enable-ptrace" }}
   {{- if eq $ctx.SVACE_ENABLED "true" }}{{ $_ := set $ctx "SVACE_IMAGE_SUFFIX" "/svace" }}{{ end }}
   {{- $_ := set $ctx "Versions" $.VERSIONS }}
   {{- $_ := set $ctx "ImagePath" (printf "/images/%s" $ctx.ImageName) }}
