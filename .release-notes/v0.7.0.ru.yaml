@@ -1,0 +1,24 @@
+date: "2026-12-22"
+summary: "Модуль добавляет версию `v1alpha2` для подключений и классов хранения Ceph и сохраняет совместимость с существующими клиентами и объектами `v1alpha1`."
+
+highlights:
+  - "`CephClusterConnection` и `CephStorageClass` доступны в `storage.deckhouse.io/v1alpha2`. Kubernetes по-прежнему хранит оба ресурса в версии `v1alpha1`."
+  - "`CephClusterAuthentication` устарел и будет удалён в одном из следующих выпусков."
+
+new_features:
+  - "В `v1alpha2` поля `CephStorageClass` называются так же, как в других CSI-модулях: `spec.storageConnectionName` вместо `spec.clusterConnectionName`, `spec.pool` и `spec.fsType` вместо `spec.rbd.pool` и `spec.rbd.defaultFSType`. Поля `spec.clusterAuthenticationName`, которое модуль не использовал, в новой версии нет."
+  - "В `v1alpha2` состояние обоих ресурсов отражается только в `status.conditions`. Устаревшие `status.phase` и `status.reason` остаются доступны клиентам `v1alpha1`."
+
+improvements:
+  - "Алерт `D8CsiCephClusterAuthenticationDeprecated` срабатывает для каждого оставшегося `CephClusterAuthentication`. Он строится на новой метрике контроллера `csi_ceph_deprecated_resource`."
+
+upgrade_notes:
+  - "Существующие манифесты `v1alpha1` продолжат работать. Установите этот переходный выпуск перед обновлением до выпуска, в котором объекты будут храниться в `v1alpha2`."
+  - "Прежде чем записывать объекты в `v1alpha2`, дождитесь, пока преобразование будет настроено в обоих CustomResourceDefinition: до этого поля, которых нет в `v1alpha1`, теряются без предупреждения. Команда для проверки приведена в разделе документации о ресурсах модуля."
+  - "`CephClusterAuthentication` устарел: его CustomResourceDefinition помечен как `deprecated`, а API возвращает предупреждение на каждый запрос к таким ресурсам. Этот вид ресурсов будет удалён вместе со всеми объектами не раньше чем через две минорные версии модуля после этой. Модуль эти ресурсы не использует: перейдите на `CephClusterConnection` по инструкции в FAQ и удалите их."
+
+known_issues:
+  - "Если вебхук преобразования недоступен, в том числе при отключённом модуле, указывайте ресурсы с явной версией: `cephclusterconnections.v1alpha1.storage.deckhouse.io` и `cephstorageclasses.v1alpha1.storage.deckhouse.io`."
+
+docs:
+  - "В FAQ описано, как перейти с `CephClusterAuthentication` на `CephClusterConnection`."

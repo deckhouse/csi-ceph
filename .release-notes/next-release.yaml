@@ -1,12 +1,3 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
-
-improvements:
-  - "The `D8CsiCephClusterAuthenticationDeprecated` alert fires for every `CephClusterAuthentication` that still exists. It reads the new controller metric `csi_ceph_deprecated_resource`."
-
-upgrade_notes:
-  - "`CephClusterAuthentication` is deprecated: its CustomResourceDefinition is marked `deprecated`, and the API returns a warning on every request to these resources. The kind, together with all its resources, will be removed no earlier than two minor versions of the module after this one. The module does not use these resources: follow the FAQ to move to `CephClusterConnection` and delete them."
-
-docs:
-  - "The FAQ describes how to move from `CephClusterAuthentication` to `CephClusterConnection`."

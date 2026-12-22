@@ -1,0 +1,24 @@
+date: "2026-12-22"
+summary: "The module introduces `v1alpha2` for Ceph connections and storage classes while keeping existing `v1alpha1` clients and objects compatible."
+
+highlights:
+  - "`CephClusterConnection` and `CephStorageClass` are available as `storage.deckhouse.io/v1alpha2`; Kubernetes still stores both resources as `v1alpha1`."
+  - "`CephClusterAuthentication` is deprecated and will be removed in a later release."
+
+new_features:
+  - "In `v1alpha2`, `CephStorageClass` uses the field names shared by the CSI modules: `spec.storageConnectionName` instead of `spec.clusterConnectionName`, and `spec.pool` and `spec.fsType` instead of `spec.rbd.pool` and `spec.rbd.defaultFSType`. The ignored `spec.clusterAuthenticationName` is absent."
+  - "In `v1alpha2`, both resources report their state only in `status.conditions`. The deprecated `status.phase` and `status.reason` remain available to `v1alpha1` clients."
+
+improvements:
+  - "The `D8CsiCephClusterAuthenticationDeprecated` alert fires for every `CephClusterAuthentication` that still exists. It reads the new controller metric `csi_ceph_deprecated_resource`."
+
+upgrade_notes:
+  - "Existing `v1alpha1` manifests continue to work. Install this transition release before upgrading to a release that switches storage to `v1alpha2`."
+  - "Before you write objects in `v1alpha2`, wait until the conversion is configured in both CustomResourceDefinitions: until then, the fields that `v1alpha1` does not have are silently lost. The command is in the Custom Resources section of the documentation."
+  - "`CephClusterAuthentication` is deprecated: its CustomResourceDefinition is marked `deprecated`, and the API returns a warning on every request to these resources. The kind, together with all its resources, will be removed no earlier than two minor versions of the module after this one. The module does not use these resources: follow the FAQ to move to `CephClusterConnection` and delete them."
+
+known_issues:
+  - "When the conversion webhook is unavailable, including while the module is disabled, use the explicit resource names `cephclusterconnections.v1alpha1.storage.deckhouse.io` and `cephstorageclasses.v1alpha1.storage.deckhouse.io`."
+
+docs:
+  - "The FAQ describes how to move from `CephClusterAuthentication` to `CephClusterConnection`."
