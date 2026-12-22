@@ -6,21 +6,15 @@ git:
   - add: {{ .ModuleDir }}/hooks/go
     to: /src/hooks/go
     stageDependencies:
-      install:
-        - '**/go.mod'
-        - '**/go.sum'
-        - '**/*.go'
+      install: []
+      beforeSetup: []
+      setup: []
   - add: {{ .ModuleDir }}/api
     to: /src/api
     stageDependencies:
-      install:
-        - '**/go.mod'
-        - '**/go.sum'
-        - '**/*.go'
-
-shell:
-  install:
-    - echo "src artifact"
+      install: []
+      beforeSetup: []
+      setup: []
 
 ---
 image: {{ .ModuleNamePrefix }}{{ .ImageName }}-artifact
@@ -28,7 +22,7 @@ from: {{ index $.Images "builder/golang" }}
 final: false
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
     add: /src
     to: /usr/src/app
     before: install
@@ -40,10 +34,16 @@ secrets:
 - id: GOPROXY
   value: {{ .GOPROXY }}
 {{ include "secret for private go modules" . }}
+{{- if eq $.SVACE_ENABLED "true" }}
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 
 shell:
+  {{- if eq $.SVACE_ENABLED "true" }}
+  beforeInstall:
+  {{- include "ssdlc.svace.tools" . | nindent 2 }}
+  {{- end }}
   install:
-    {{- include "svace toolchain for golang builds" . | nindent 4 }}
     {{- include "auth for private go modules" . | nindent 4 }}
     - cd /usr/src/app/hooks/go
     - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download

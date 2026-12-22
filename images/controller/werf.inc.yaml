@@ -12,6 +12,8 @@ git:
     stageDependencies:
       install:
         - '**/*'
+      beforeSetup: []
+      setup: []
     excludePaths:
       - images/{{ $.ImageName }}/werf.inc.yaml
 
@@ -25,7 +27,7 @@ from: {{ index $.Images "builder/golang" }}
 final: false
 
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
     add: /src
     to: /src
     before: setup
@@ -37,18 +39,30 @@ secrets:
 - id: GOPROXY
   value: {{ .GOPROXY }}
 {{ include "secret for private go modules" . }}
+{{- if eq $.SVACE_ENABLED "true" }}
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 
 shell:
+  {{- if eq $.SVACE_ENABLED "true" }}
+  beforeInstall:
+  {{- include "ssdlc.svace.tools" . | nindent 2 }}
+  {{- end }}
   install:
     - pm install gcc glibc-devel libatomic-devel pkgconf ceph-devel librbd
   setup:
-    {{- include "svace toolchain for golang builds" . | nindent 4 }}
     {{- include "auth for private go modules" . | nindent 4 }}
     - cd /src/images/{{ $.ImageName }}/cmd
     - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
     - export GOOS=linux GOARCH=amd64 CGO_ENABLED=1
+    {{- $goEditionTag := .MODULE_EDITION }}
+    {{- if eq $goEditionTag "se-plus" }}
+      {{- $goEditionTag = "seplus" }}
+    {{- else if eq $goEditionTag "fe" }}
+      {{- $goEditionTag = "ee" }}
+    {{- end }}
     - |
-      {{- include "image-build.build" (set $ "BuildCommand" (printf `go build -ldflags="-s -w" -tags "%s,cephclient" -o /%s` .MODULE_EDITION $.ImageName)) | nindent 6 }}
+      {{- include "image-build.build" (set $ "BuildCommand" (printf `go build -ldflags="-s -w" -tags "%s,cephclient" -o /%s` $goEditionTag $.ImageName)) | nindent 6 }}
     # Absolute mode: see the note in .werf/defines/golang.tmpl -- `chmod +x` is masked by
     # the umask in effect and can leave the binary executable by root only.
     - chmod 0755 /{{ $.ImageName }}
@@ -69,11 +83,11 @@ from: {{ index $.Images "base/distroless" }}
 # An import is keyed on file content, not on mode: without this the pre-fix stage stays cached.
 fromCacheVersion: "1"
 import:
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-runtime-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-runtime-artifact
     add: /relocate
     to: /
     before: setup
-  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
+  - from: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
     add: /{{ $.ImageName }}
     to: /{{ $.ImageName }}
     before: setup
