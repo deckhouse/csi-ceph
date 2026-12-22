@@ -299,6 +299,39 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 		}
 	})
 
+	t.Run("values that JSON escapes are restored", func(t *testing.T) {
+		for i, fsType := range []string{"<x>", `a"b`, `a\\b`, "a\nb", "a\u2028b", `","pool":"q`} {
+			name := "escaped-" + string(rune('a'+i))
+			obj := object(t, oldVersion, classes, name, `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`)
+			if err := unstructured.SetNestedMap(obj.Object, map[string]any{"defaultFSType": fsType, "pool": ""}, "spec", "rbd"); err != nil {
+				t.Fatal(err)
+			}
+			if err := unstructured.SetNestedField(obj.Object, "conn"+fsType, "spec", "clusterConnectionName"); err != nil {
+				t.Fatal(err)
+			}
+			original, err := old(classes).Create(ctx, obj, metav1.CreateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			exported := get(t, current(classes), name)
+			if err := old(classes).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			exported.SetResourceVersion("")
+			exported.SetUID("")
+			if _, err := current(classes).Create(ctx, exported, metav1.CreateOptions{}); err != nil {
+				t.Errorf("%q: %v", fsType, err)
+				continue
+			}
+			if diff := cmp.Diff(original.Object["spec"], get(t, old(classes), name).Object["spec"]); diff != "" {
+				t.Errorf("%q (-want +got):\n%s", fsType, diff)
+			}
+			if err := old(classes).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
 	t.Run("conversion annotations cannot create what v1alpha1 rejects", func(t *testing.T) {
 		cephFS := `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`
 		for _, tt := range []struct{ key, value string }{
@@ -307,6 +340,8 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 			{legacyRBD, `{ "pool": "forbidden" }`},
 			{legacyRBD, `{"\u0070ool":"forbidden"}`},
 			{legacyRBD, `{"POOL":"forbidden"}`},
+			{legacyRBD, `{"defaultFSType":"x\\","pool":"forbidden"}`},
+			{legacyRBD, `{"defaultFSType":"x\\\\","pool":"forbidden"}`},
 			{legacyRBD, `{"pool":"","pool":"forbidden"}`},
 			{legacyConnection, `{"storageConnectionName":"ceph","clusterConnectionName":"other"}`},
 			{legacyConnection, `{"storageConnectionName":"","clusterConnectionName":"ceph"}`},
