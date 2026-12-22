@@ -32,6 +32,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -88,6 +89,7 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("kubernetes config has been successfully created.")
+	controller.DropOwnDeprecationWarning(kConfig, ctrllog.NewKubeAPIWarningLogger(ctrllog.KubeAPIWarningLoggerOptions{}))
 
 	scheme := apiruntime.NewScheme()
 	for _, f := range resourcesSchemeFuncs {
@@ -183,6 +185,11 @@ func main() {
 
 	if err = controller.RegisterReadinessMetric(mgr, baseLog.Named("readiness")); err != nil {
 		log.Error("unable to register the readiness metric", logger.Err(err))
+		os.Exit(1)
+	}
+
+	if err = metrics.Registry.Register(controller.DeprecatedResourceCollector{Reader: mgr.GetClient(), Elected: mgr.Elected(), Log: baseLog.Named("deprecated-resources")}); err != nil {
+		log.Error("unable to register the deprecated resource metric", logger.Err(err))
 		os.Exit(1)
 	}
 

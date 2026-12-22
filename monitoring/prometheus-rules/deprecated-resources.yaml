@@ -1,0 +1,33 @@
+- name: kubernetes.ceph.deprecated_resources
+  rules:
+    - alert: D8CsiCephClusterAuthenticationDeprecated
+      expr: |
+        max by (name) (csi_ceph_deprecated_resource{kind="CephClusterAuthentication"}) > 0
+      for: 15m
+      labels:
+        severity_level: "9"
+        tier: cluster
+      annotations:
+        plk_markup_format: "markdown"
+        plk_protocol_version: "1"
+        plk_create_group_if_not_exists__d8_csi_ceph_deprecated_resources: "D8CsiCephDeprecatedResourcesGroup,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
+        plk_grouped_by__d8_csi_ceph_deprecated_resources: "D8CsiCephDeprecatedResourcesGroup,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
+        summary: The deprecated CephClusterAuthentication `{{ $labels.name }}` still exists.
+        description: |
+          The CephClusterAuthentication kind is deprecated and will be removed from the module. The controller does not use these resources: the Ceph user and key of every volume come from its CephClusterConnection, and `spec.clusterAuthenticationName` of a CephStorageClass is ignored.
+
+          Once the kind is removed, the CephClusterAuthentication `{{ $labels.name }}` is deleted together with its CustomResourceDefinition. Nothing depends on it, but move its user to a CephClusterConnection if you still need the key, and delete it:
+
+          1. Check that every CephClusterConnection has `spec.userID` and `spec.userKey` and is `Ready`:
+
+             ```shell
+             d8 k get cephclusterconnections
+             ```
+
+          2. Delete the resource:
+
+             ```shell
+             d8 k delete cephclusterauthentication {{ $labels.name }}
+             ```
+
+          The module FAQ describes the move from CephClusterAuthentication to CephClusterConnection.

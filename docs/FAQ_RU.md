@@ -437,3 +437,38 @@ d8 k get events -A --field-selector reason=RBDImageNotWatched
      timeout 3 bash -c "</dev/tcp/${a%:*}/${a##*:}" 2>/dev/null && echo "$a open" || echo "$a closed"
    done
    ```
+
+## Как перейти с CephClusterAuthentication на CephClusterConnection?
+
+`CephClusterAuthentication` устарел и будет удалён из модуля вместе со своим CustomResourceDefinition, а с ним и все ресурсы этого вида. Модуль эти ресурсы не использует: каждый том получает пользователя и ключ Ceph из своего `CephClusterConnection`, а поле `spec.clusterAuthenticationName` у `CephStorageClass` игнорируется. Пока такие ресурсы есть, для каждого из них срабатывает алерт `D8CsiCephClusterAuthenticationDeprecated`, а API возвращает предупреждение об устаревании на каждый запрос к ним.
+
+1. Получите список оставшихся ресурсов:
+
+   ```shell
+   d8 k get cephclusterauthentications
+   ```
+
+1. Проверьте, что у каждого `CephClusterConnection` заданы `spec.userID` и `spec.userKey` и что он в состоянии `Ready`. Если пользователь из `CephClusterAuthentication` ещё нужен для какого-то кластера Ceph, создайте `CephClusterConnection` с его `userID` и `userKey`, как описано в разделе [Подключение к Ceph-кластеру](/modules/csi-ceph/#подключение-к-ceph-кластеру):
+
+   ```shell
+   d8 k get cephclusterconnections -o custom-columns=NAME:.metadata.name,CLUSTER:.spec.clusterID,USER:.spec.userID,READY:'.status.conditions[?(@.type=="Ready")].status'
+   ```
+
+1. Удалите `clusterAuthenticationName` из манифестов классов, в которых оно ещё задано. Поле можно менять у существующего класса:
+
+   ```shell
+   d8 k get cephstorageclasses -o json | jq -r '.items[] | select(.spec.clusterAuthenticationName) | .metadata.name'
+   ```
+
+1. Если срабатывает алерт `D8CsiCephStorageClassCephClusterAuthenticationNotMigrated`, найдите классы с меткой, которую оставила неудачная миграция, проверьте, что они в состоянии `Ready`, а их тома создаются и монтируются, и снимите метку с каждого `CephStorageClass`. Контроллер копирует метки класса в его StorageClass, поэтому метка уйдёт с обоих:
+
+   ```shell
+   d8 k get cephstorageclasses -l storage.deckhouse.io/migratedFromCephClusterAuthentication=false
+   d8 k label cephstorageclass <name> storage.deckhouse.io/migratedFromCephClusterAuthentication-
+   ```
+
+1. Удалите ресурсы:
+
+   ```shell
+   d8 k delete cephclusterauthentications --all
+   ```

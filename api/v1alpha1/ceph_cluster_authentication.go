@@ -20,13 +20,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// Ceph cluster authentication parameters.
+// Deprecated Ceph cluster authentication parameters. The module does not use them: `CephClusterConnection` carries the
+// Ceph user and key itself. The kind will be removed from the module, together with its resources.
 // +k8s:deepcopy-gen=true
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster
 // +kubebuilder:subresource:status
 // +kubebuilder:metadata:labels={"heritage=deckhouse","module=csi-ceph","backup.deckhouse.io/cluster-config=true"}
+// +kubebuilder:deprecatedversion:warning="storage.deckhouse.io/v1alpha1 CephClusterAuthentication is deprecated and will be removed; set userID and userKey in the CephClusterConnection instead"
 // +kubebuilder:printcolumn:name="Deprecated",type="string",JSONPath=".status.conditions[?(@.type==\"Deprecated\")].status"
 // +kubebuilder:printcolumn:name="Reason",type="string",JSONPath=".status.reason",priority=1
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp",description="The age of this resource"

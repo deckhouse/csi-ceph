@@ -27,10 +27,16 @@ spec:
       jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
+    deprecated: true
+    deprecationWarning: storage.deckhouse.io/v1alpha1 CephClusterAuthentication is
+      deprecated and will be removed; set userID and userKey in the CephClusterConnection
+      instead
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: Ceph cluster authentication parameters.
+        description: |-
+          Deprecated Ceph cluster authentication parameters. The module does not use them: `CephClusterConnection` carries the
+          Ceph user and key itself. The kind will be removed from the module, together with its resources.
         properties:
           spec:
             properties:

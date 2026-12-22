@@ -437,3 +437,38 @@ To find the closed port:
      timeout 3 bash -c "</dev/tcp/${a%:*}/${a##*:}" 2>/dev/null && echo "$a open" || echo "$a closed"
    done
    ```
+
+## How to move from CephClusterAuthentication to CephClusterConnection?
+
+`CephClusterAuthentication` is deprecated and will be removed from the module together with its CustomResourceDefinition, and with it every resource of this kind. The module does not use these resources: each volume gets its Ceph user and key from its `CephClusterConnection`, and `spec.clusterAuthenticationName` of a `CephStorageClass` is ignored. While such resources exist, the `D8CsiCephClusterAuthenticationDeprecated` alert fires for each of them, and the API returns a deprecation warning on every request to them.
+
+1. List the remaining resources:
+
+   ```shell
+   d8 k get cephclusterauthentications
+   ```
+
+1. Check that every `CephClusterConnection` has `spec.userID` and `spec.userKey` and is `Ready`. If you still need the user of a `CephClusterAuthentication` for a Ceph cluster, create a `CephClusterConnection` with its `userID` and `userKey`, as described in [Connecting to a Ceph cluster](/modules/csi-ceph/#connecting-to-a-ceph-cluster):
+
+   ```shell
+   d8 k get cephclusterconnections -o custom-columns=NAME:.metadata.name,CLUSTER:.spec.clusterID,USER:.spec.userID,READY:'.status.conditions[?(@.type=="Ready")].status'
+   ```
+
+1. Remove `clusterAuthenticationName` from the manifests of the classes that still set it. The field can be changed on an existing class:
+
+   ```shell
+   d8 k get cephstorageclasses -o json | jq -r '.items[] | select(.spec.clusterAuthenticationName) | .metadata.name'
+   ```
+
+1. If the `D8CsiCephStorageClassCephClusterAuthenticationNotMigrated` alert fires, find the classes with the label a failed migration left, check that they are `Ready` and that their volumes are created and mounted, then remove the label from each `CephStorageClass`. The controller copies the labels of a class to its StorageClass, so the label goes from both:
+
+   ```shell
+   d8 k get cephstorageclasses -l storage.deckhouse.io/migratedFromCephClusterAuthentication=false
+   d8 k label cephstorageclass <name> storage.deckhouse.io/migratedFromCephClusterAuthentication-
+   ```
+
+1. Delete the resources:
+
+   ```shell
+   d8 k delete cephclusterauthentications --all
+   ```
