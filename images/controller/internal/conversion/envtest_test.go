@@ -102,6 +102,11 @@ var storedObjects = []storedObject{
 		annotations: []string{legacyConnection, legacyRBD},
 	},
 	{
+		resource: classes, name: "rbd-unlisted-fs", lax: true, status: status(""),
+		spec: `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"defaultFSType":"ext3","pool":"p"}}`,
+		want: `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","fsType":"ext3","pool":"p"}`,
+	},
+	{
 		resource: classes, name: "rbd-without-rbd", lax: true, status: failed,
 		spec:        `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD"}`,
 		want:        `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD"}`,
@@ -300,13 +305,13 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 	})
 
 	t.Run("values that JSON escapes are restored", func(t *testing.T) {
-		for i, fsType := range []string{"<x>", `a"b`, `a\\b`, "a\nb", "a\u2028b", `","pool":"q`} {
+		for i, suffix := range []string{"<x>", `a"b`, `a\\b`, "a\nb", "a\u2028b", `","pool":"q`} {
 			name := "escaped-" + string(rune('a'+i))
 			obj := object(t, oldVersion, classes, name, `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`)
-			if err := unstructured.SetNestedMap(obj.Object, map[string]any{"defaultFSType": fsType, "pool": ""}, "spec", "rbd"); err != nil {
+			if err := unstructured.SetNestedMap(obj.Object, map[string]any{"defaultFSType": "xfs", "pool": ""}, "spec", "rbd"); err != nil {
 				t.Fatal(err)
 			}
-			if err := unstructured.SetNestedField(obj.Object, "conn"+fsType, "spec", "clusterConnectionName"); err != nil {
+			if err := unstructured.SetNestedField(obj.Object, "conn"+suffix, "spec", "clusterConnectionName"); err != nil {
 				t.Fatal(err)
 			}
 			original, err := old(classes).Create(ctx, obj, metav1.CreateOptions{})
@@ -320,11 +325,11 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 			exported.SetResourceVersion("")
 			exported.SetUID("")
 			if _, err := current(classes).Create(ctx, exported, metav1.CreateOptions{}); err != nil {
-				t.Errorf("%q: %v", fsType, err)
+				t.Errorf("%q: %v", suffix, err)
 				continue
 			}
 			if diff := cmp.Diff(original.Object["spec"], get(t, old(classes), name).Object["spec"]); diff != "" {
-				t.Errorf("%q (-want +got):\n%s", fsType, diff)
+				t.Errorf("%q (-want +got):\n%s", suffix, diff)
 			}
 			if err := old(classes).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
 				t.Fatal(err)
@@ -458,6 +463,20 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 			}
 			if annotation, present := get(t, current(resource), name).GetAnnotations()[legacyStatus]; present {
 				t.Errorf("%s: the replaced status is still preserved: %s", name, annotation)
+			}
+		}
+	})
+
+	// The list of file systems came after the field, so a cluster can hold a class
+	// with a value the list lacks: the controller still has to write its status.
+	t.Run("the status of a class with an unlisted file system is written", func(t *testing.T) {
+		for _, client := range []dynamic.ResourceInterface{old(classes), current(classes)} {
+			obj := get(t, client, "rbd-unlisted-fs")
+			if err := unstructured.SetNestedField(obj.Object, int64(7), "status", "observedGeneration"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.UpdateStatus(ctx, obj, metav1.UpdateOptions{}); err != nil {
+				t.Errorf("status through %s: %v", obj.GetAPIVersion(), err)
 			}
 		}
 	})
@@ -625,6 +644,7 @@ func dropClassValidation(t *testing.T, api dynamic.Interface) func() {
 		for _, field := range []string{"clusterConnectionName", "storageConnectionName"} {
 			unstructured.RemoveNestedField(node, "properties", field, "minLength")
 		}
+		unstructured.RemoveNestedField(node, "properties", "rbd", "properties", "defaultFSType", "enum")
 	}
 	setVersions(versions)
 	waitFor(t, "the schema without validation", accepted)

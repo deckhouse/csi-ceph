@@ -109,6 +109,11 @@ func TestV1alpha2(t *testing.T) {
 	}{
 		{name: "RBD", base: rbdClassV1alpha2, change: func(*class) {}},
 		{name: "RBD without fsType", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.FSType = "" }},
+		{name: "RBD with ext4", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.FSType = "ext4" }},
+		{
+			name: "RBD with an unknown file system", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.FSType = "ntfs" },
+			wantErr: []string{"spec.fsType", "Unsupported value"},
+		},
 		{name: "RBD with an empty cephFS", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.CephFS = &v1alpha2.CephStorageClassCephFS{} }},
 		{name: "CephFS", base: cephFSClassV1alpha2, change: func(*class) {}},
 		{

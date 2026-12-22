@@ -95,9 +95,10 @@ type CephStorageClassSpec struct {
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf || oldSelf == ""`,message="Value is immutable."
 	Pool string `json:"pool,omitempty"`
 
-	// File system the volumes of an `RBD` class are formatted with, `ext4` when not set. Not allowed for the `CephFS`
-	// type. Immutable.
+	// File system the volumes of an `RBD` class are formatted with: `ext4` or `xfs`, `ext4` when not set. Not allowed
+	// for the `CephFS` type. Immutable.
 	// +optional
+	// +kubebuilder:validation:Enum=ext4;xfs;""
 	FSType string `json:"fsType,omitempty"`
 
 	// CephFS specific parameters.

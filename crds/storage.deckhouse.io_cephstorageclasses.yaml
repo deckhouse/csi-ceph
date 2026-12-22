@@ -80,7 +80,12 @@ spec:
                 properties:
                   defaultFSType:
                     default: ext4
-                    description: Default file system type for the Rados Block Device.
+                    description: 'Default file system type for the Rados Block Device:
+                      `ext4` or `xfs`.'
+                    enum:
+                    - ext4
+                    - xfs
+                    - ""
                     type: string
                     x-kubernetes-validations:
                     - message: Value is immutable.
@@ -374,8 +379,12 @@ spec:
                 type: object
               fsType:
                 description: |-
-                  File system the volumes of an `RBD` class are formatted with, `ext4` when not set. Not allowed for the `CephFS`
-                  type. Immutable.
+                  File system the volumes of an `RBD` class are formatted with: `ext4` or `xfs`, `ext4` when not set. Not allowed
+                  for the `CephFS` type. Immutable.
+                enum:
+                - ext4
+                - xfs
+                - ""
                 type: string
               pool:
                 description: Name of the RBD pool. Required for the `RBD` type and

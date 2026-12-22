@@ -144,6 +144,23 @@ func TestCephStorageClassCreate(t *testing.T) {
 			wantErr: []string{"Field 'cephFS' is forbidden for 'RBD' type."},
 		},
 		{
+			name: "RBD with xfs",
+			csc: func(name string) *v1alpha1.CephStorageClass {
+				csc := rbdClass(name)
+				csc.Spec.RBD.DefaultFSType = "xfs"
+				return csc
+			},
+		},
+		{
+			name: "RBD with an unknown file system",
+			csc: func(name string) *v1alpha1.CephStorageClass {
+				csc := rbdClass(name)
+				csc.Spec.RBD.DefaultFSType = "ntfs"
+				return csc
+			},
+			wantErr: []string{"spec.rbd.defaultFSType", "Unsupported value"},
+		},
+		{
 			name: "unknown type",
 			csc: func(name string) *v1alpha1.CephStorageClass {
 				csc := rbdClass(name)

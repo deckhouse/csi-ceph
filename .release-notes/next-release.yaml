@@ -1,3 +1,6 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+upgrade_notes:
+  - "New `CephStorageClass` resources accept only `ext4` and `xfs` as the file system of RBD volumes (`spec.fsType`, `spec.rbd.defaultFSType` in `v1alpha1`); any other value used to be stored as is. Existing classes with another value, such as `ext3`, keep working, but recreating one from its manifest is rejected: check the manifests before the upgrade."

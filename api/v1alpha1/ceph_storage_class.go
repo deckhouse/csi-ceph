@@ -118,9 +118,10 @@ type CephStorageClassSpec struct {
 
 // +k8s:deepcopy-gen=true
 type CephStorageClassRBD struct {
-	// Default file system type for the Rados Block Device.
+	// Default file system type for the Rados Block Device: `ext4` or `xfs`.
 	// +optional
 	// +kubebuilder:default=ext4
+	// +kubebuilder:validation:Enum=ext4;xfs;""
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf || oldSelf == ""`,message="Value is immutable."
 	DefaultFSType string `json:"defaultFSType"`
 
