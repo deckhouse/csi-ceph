@@ -1,0 +1,9 @@
+date: "2026-12-22"
+
+summary: "This release lets `CephStorageClass` changes that recreate the StorageClass take effect again while the class has volumes."
+
+highlights:
+  - "Changes such as the `storage.deckhouse.io/ext4-reserved-percent` or `storage.deckhouse.io/skip-fsck` annotation apply again to a `CephStorageClass` with volumes; deleting a class in use is still refused."
+
+fixes:
+  - "A change of a `CephStorageClass` that the controller applies by recreating its StorageClass, such as the `storage.deckhouse.io/ext4-reserved-percent` or `storage.deckhouse.io/skip-fsck` annotation, takes effect again while the class has volumes. In v0.6.0 the controller refused to recreate such a StorageClass and left the class `Ready=False` with the reason `InUse` until its last volume was gone. The recreation neither changes nor removes existing volumes and claims; provisioning and expansion of volumes of the class may wait until the StorageClass is back. Deleting a class in use is still refused."
