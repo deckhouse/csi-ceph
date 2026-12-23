@@ -96,6 +96,29 @@ The reserve applies only to volumes created after the annotation was set — fil
 
 Changing the annotation makes the controller recreate the StorageClass, because `parameters` of an existing StorageClass are immutable in Kubernetes. Existing volumes and PVCs are not affected.
 
+## Why is a volume larger than requested in the PVC?
+
+The CSI driver rounds the requested size up when it creates a volume:
+
+- a size below 1 GiB is rounded up to a whole MiB, and for CephFS to a multiple of 4 MiB;
+- a size of 1 GiB or more is rounded up to a whole GiB.
+
+| Request | RBD volume | CephFS volume |
+|---|---|---|
+| 5 MiB | 5 MiB | 8 MiB |
+| 500.5 MiB | 501 MiB | 504 MiB |
+| 1 GiB | 1 GiB | 1 GiB |
+| 1100 MiB | 2 GiB | 2 GiB |
+| 10.1 GiB | 11 GiB | 11 GiB |
+
+The volume is never smaller than the request. `spec.resources.requests.storage` of the PVC keeps the requested value, and `status.capacity.storage` shows the real size:
+
+```shell
+d8 k -n <namespace> get pvc <pvc> -o custom-columns=REQUEST:.spec.resources.requests.storage,CAPACITY:.status.capacity.storage
+```
+
+The same rounding applies when a volume is expanded. A volume requested with 1100 MiB already has 2 GiB, so raising the request to 1500 MiB changes nothing, and raising it to 2100 MiB makes the volume 3 GiB. The rounding cannot be turned off. To get exactly the size you request, request whole GiB, for example `10Gi`. `G` is a decimal unit: `10G` is about 9.3 GiB, and the volume gets 10 GiB.
+
 ## How to mount an RBD volume without checking its filesystem?
 
 Before mounting an already formatted RBD volume for writing, the driver runs `fsck -a`. The check is on by default because it repairs a damaged filesystem before a workload gets to write to it.
