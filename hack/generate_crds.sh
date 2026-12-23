@@ -126,3 +126,23 @@ echo "Installing the CRDs into crds/"
 for rendered in "${rendered_files[@]}"; do
     cp "${rendered}" "${root_dir}/crds/$(basename "${rendered}")"
 done
+
+# Without a conversion strategy a new cluster would drop the fields that the
+# stored version lacks until the controller starts. With the webhook and no
+# caBundle such a write fails instead. On an existing cluster Deckhouse keeps
+# the conversion that is already set.
+for resource in cephclusterconnections cephstorageclasses; do
+    cat >> "${root_dir}/crds/storage.deckhouse.io_${resource}.yaml" <<'EOF'
+  conversion:
+    strategy: Webhook
+    webhook:
+      conversionReviewVersions:
+      - v1
+      clientConfig:
+        service:
+          name: webhooks
+          namespace: d8-csi-ceph
+          path: /convert
+          port: 443
+EOF
+done

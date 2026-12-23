@@ -4,7 +4,7 @@ title: "The csi-ceph module: Custom Resources"
 
 `CephClusterConnection` and `CephStorageClass` are available in `storage.deckhouse.io/v1alpha2`. Use it in new manifests. `v1alpha1` keeps working, and existing manifests do not have to be changed.
 
-The objects are still stored as `v1alpha1`, and the module controller converts them. Until the controller has written its conversion webhook to the CustomResourceDefinitions, the API server accepts `v1alpha2` requests without converting the fields, and an object written in `v1alpha2` silently loses the ones `v1alpha1` does not have. After the module is enabled or updated, wait until the conversion is configured in both CustomResourceDefinitions before using `v1alpha2`:
+The objects are still stored as `v1alpha1`, and the module controller converts them. After an update from a release without conversion, until the controller has written its conversion webhook to the CustomResourceDefinitions, the API server accepts `v1alpha2` requests without converting the fields, and an object written in `v1alpha2` silently loses the ones `v1alpha1` does not have. On a new installation such a request fails with a conversion webhook error instead, and nothing is stored. After the module is enabled or updated, wait until the conversion is configured in both CustomResourceDefinitions before using `v1alpha2`:
 
 ```shell
 until d8 k get crd cephclusterconnections.storage.deckhouse.io cephstorageclasses.storage.deckhouse.io -o json | jq -e 'all(.items[].spec.conversion; .strategy == "Webhook" and ((.webhook.clientConfig.caBundle // "") != ""))' >/dev/null; do sleep 5; done

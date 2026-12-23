@@ -349,3 +349,14 @@ spec:
     storage: false
     subresources:
       status: {}
+  conversion:
+    strategy: Webhook
+    webhook:
+      conversionReviewVersions:
+      - v1
+      clientConfig:
+        service:
+          name: webhooks
+          namespace: d8-csi-ceph
+          path: /convert
+          port: 443

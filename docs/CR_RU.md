@@ -4,7 +4,7 @@ title: "Модуль csi-ceph: custom resources"
 
 `CephClusterConnection` и `CephStorageClass` доступны в версии `storage.deckhouse.io/v1alpha2`. Используйте её в новых манифестах. Версия `v1alpha1` продолжает работать, существующие манифесты менять не обязательно.
 
-Объекты по-прежнему хранятся в `v1alpha1`, преобразование между версиями выполняет контроллер модуля. Пока контроллер не записал свой webhook преобразования в CustomResourceDefinition, сервер API принимает запросы в `v1alpha2`, не преобразуя поля, и объект, записанный в `v1alpha2`, без предупреждения теряет те из них, которых нет в `v1alpha1`. После включения или обновления модуля дождитесь, пока преобразование будет настроено в обоих CustomResourceDefinition, и только затем используйте `v1alpha2`:
+Объекты по-прежнему хранятся в `v1alpha1`, преобразование между версиями выполняет контроллер модуля. После обновления с версии без преобразования, пока контроллер не записал свой webhook преобразования в CustomResourceDefinition, сервер API принимает запросы в `v1alpha2`, не преобразуя поля, и объект, записанный в `v1alpha2`, без предупреждения теряет те из них, которых нет в `v1alpha1`. При новой установке такой запрос завершается ошибкой webhook преобразования, и ничего не сохраняется. После включения или обновления модуля дождитесь, пока преобразование будет настроено в обоих CustomResourceDefinition, и только затем используйте `v1alpha2`:
 
 ```shell
 until d8 k get crd cephclusterconnections.storage.deckhouse.io cephstorageclasses.storage.deckhouse.io -o json | jq -e 'all(.items[].spec.conversion; .strategy == "Webhook" and ((.webhook.clientConfig.caBundle // "") != ""))' >/dev/null; do sleep 5; done

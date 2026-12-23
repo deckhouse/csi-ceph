@@ -113,7 +113,24 @@ func pvExists(t *testing.T, cl client.Client, name string) bool {
 	return true
 }
 
-func TestProcessRemovedPVsRestoresBackupOfTheHook(t *testing.T) {
+// restorePending does what the hook does with the pending backups.
+func restorePending(ctx context.Context, cl client.Client) error {
+	restores, err := PendingPVRestores(ctx, cl, testBackupSource, "test")
+	if err != nil {
+		return err
+	}
+	restored, err := RestorePVs(ctx, cl, restores, "test")
+	if err != nil {
+		return err
+	}
+	pvList := &v1.PersistentVolumeList{}
+	if err := cl.List(ctx, pvList); err != nil {
+		return err
+	}
+	return CompleteRestoredPVs(ctx, cl, pvList, restored, "test")
+}
+
+func TestRestorePVsRestoresBackupOfTheHook(t *testing.T) {
 	ctx := context.Background()
 	cl := newTestClient(t)
 	pv := rbdPV("pvc-1")
@@ -130,7 +147,7 @@ func TestProcessRemovedPVsRestoresBackupOfTheHook(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := ProcessRemovedPVs(ctx, cl, testBackupSource, "test"); err != nil {
+	if err := restorePending(ctx, cl); err != nil {
 		t.Fatal(err)
 	}
 
@@ -146,7 +163,7 @@ func TestProcessRemovedPVsRestoresBackupOfTheHook(t *testing.T) {
 	}
 }
 
-func TestProcessRemovedPVsSkipsForeignBackups(t *testing.T) {
+func TestRestorePVsSkipsForeignBackups(t *testing.T) {
 	hostPath := rbdPV("pvc-host")
 	hostPath.Spec.CSI = nil
 	hostPath.Spec.HostPath = &v1.HostPathVolumeSource{Path: "/"}
@@ -191,8 +208,8 @@ func TestProcessRemovedPVsSkipsForeignBackups(t *testing.T) {
 			ctx := context.Background()
 			cl := newTestClient(t, tt.backup)
 
-			if err := ProcessRemovedPVs(ctx, cl, testBackupSource, "test"); err != nil {
-				t.Fatalf("ProcessRemovedPVs returned %v, want the backup skipped", err)
+			if err := restorePending(ctx, cl); err != nil {
+				t.Fatalf("restorePending returned %v, want the backup skipped", err)
 			}
 			if pvExists(t, cl, tt.pv) {
 				t.Fatalf("PersistentVolume %s was created from a backup the hook did not make", tt.pv)
@@ -204,7 +221,7 @@ func TestProcessRemovedPVsSkipsForeignBackups(t *testing.T) {
 	}
 }
 
-func TestProcessRemovedPVsRestoresValidBackupBetweenForeignOnes(t *testing.T) {
+func TestRestorePVsRestoresValidBackupBetweenForeignOnes(t *testing.T) {
 	ctx := context.Background()
 	hostPathPV := func(name string) *v1.PersistentVolume {
 		pv := rbdPV(name)
@@ -220,7 +237,7 @@ func TestProcessRemovedPVsRestoresValidBackupBetweenForeignOnes(t *testing.T) {
 		pendingBackup(t, testBackupDate+"-persistentvolume-pvc-z-host", hostPathPV("pvc-z-host")),
 	)
 
-	if err := ProcessRemovedPVs(ctx, cl, testBackupSource, "test"); err != nil {
+	if err := restorePending(ctx, cl); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"pvc-a-host", "pvc-z-host"} {

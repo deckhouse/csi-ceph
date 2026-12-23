@@ -32,6 +32,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	sv1 "k8s.io/api/storage/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -68,6 +69,14 @@ const (
 
 	ResourceKindLabelKey         = "storage.deckhouse.io/resource-kind"
 	ResourceKindPersistentVolume = "PersistentVolume"
+
+	// BackupAnnotationOperatorReplicas is on backups of releases that record the
+	// replicas of prometheus-operator before they scale it to zero.
+	BackupAnnotationOperatorReplicas = "storage.deckhouse.io/operator-replicas-recorded"
+
+	// BackupAnnotationClaimChecked is on completed backups whose PV has been
+	// checked for its claim before the CSI components came back.
+	BackupAnnotationClaimChecked = "storage.deckhouse.io/pv-claim-checked"
 
 	PVRecreatedSuccesfullyLabelKey = "storage.deckhouse.io/pv-recreated-successfully"
 
@@ -354,6 +363,18 @@ func listPendingPVBackups(ctx context.Context, cl client.Client, backupSourceNam
 	return cephMetadataBackupList, err
 }
 
+// PVBackupTraces tells whether a migration has made PV backups, and whether one of
+// a release that did not record the replicas of prometheus-operator has.
+func PVBackupTraces(ctx context.Context, cl client.Client, backupSourceName string) (some, unrecorded bool, err error) {
+	list := &v1alpha1.CephMetadataBackupList{}
+	err = cl.List(ctx, list, client.MatchingLabels{BackupSourceLabelKey: backupSourceName, ResourceKindLabelKey: ResourceKindPersistentVolume})
+	for i := range list.Items {
+		some = true
+		unrecorded = unrecorded || list.Items[i].Annotations[BackupAnnotationOperatorReplicas] == ""
+	}
+	return some, unrecorded, err
+}
+
 func PendingPVBackupNames(ctx context.Context, cl client.Client, backupSourceName string) ([]string, error) {
 	cephMetadataBackupList, err := listPendingPVBackups(ctx, cl, backupSourceName)
 	if err != nil {
@@ -365,50 +386,6 @@ func PendingPVBackupNames(ctx context.Context, cl client.Client, backupSourceNam
 		names = append(names, backup.Name)
 	}
 	return names, nil
-}
-
-func ProcessRemovedPVs(ctx context.Context, cl client.Client, backupSourceName, logPrefix string) error {
-	cephMetadataBackupList, err := listPendingPVBackups(ctx, cl, backupSourceName)
-	if err != nil {
-		fmt.Printf("[%s]: CephMetadataBackupList get error %s\n", logPrefix, err.Error())
-		return err
-	}
-
-	if len(cephMetadataBackupList.Items) == 0 {
-		fmt.Printf("[%s]: Not found deleted and not migrated PVs\n", logPrefix)
-		return nil
-	}
-
-	fmt.Printf("[%s]: Found %d backups of PVs that probably were removed and not migrated. Check them\n", logPrefix, len(cephMetadataBackupList.Items))
-	for _, backup := range cephMetadataBackupList.Items {
-		fmt.Printf("[%s]: Processing backup %s\n", logPrefix, backup.Name)
-
-		obj, err := backedUpPV(&backup)
-		if err != nil {
-			fmt.Printf("[%s]: Skipping backup %s: %s\n", logPrefix, backup.Name, err.Error())
-			continue
-		}
-
-		err = cl.Create(ctx, obj)
-		if err != nil {
-			if client.IgnoreAlreadyExists(err) != nil {
-				fmt.Printf("[%s]: PV create error %s\n", logPrefix, err.Error())
-				return err
-			}
-			fmt.Printf("[%s]: PV %s already exists\n", logPrefix, obj.Name)
-		} else {
-			fmt.Printf("[%s]: PV %s created\n", logPrefix, obj.Name)
-		}
-
-		fmt.Printf("[%s]: Updating backup %s with %s=%s\n", logPrefix, backup.Name, PVRecreatedSuccesfullyLabelKey, LabelValueTrue)
-		backup.Labels[PVRecreatedSuccesfullyLabelKey] = LabelValueTrue
-		err = cl.Update(ctx, &backup)
-		if err != nil {
-			fmt.Printf("[%s]: Update backup %s error %s\n", logPrefix, backup.Name, err.Error())
-			return err
-		}
-	}
-	return nil
 }
 
 func backedUpPV(backup *v1alpha1.CephMetadataBackup) (*v1.PersistentVolume, error) {
@@ -440,6 +417,16 @@ func backedUpPV(backup *v1alpha1.CephMetadataBackup) (*v1.PersistentVolume, erro
 	return pv, nil
 }
 
+const backupDateFormat = "20060102-150405"
+
+func backupNameOf(backupTime time.Time, kind, name string) string {
+	return fmt.Sprintf("%s-%s-%s", backupTime.Format(backupDateFormat), strings.ToLower(kind), name)
+}
+
+func pvBackupName(backupTime time.Time, name string) string {
+	return backupNameOf(backupTime, ResourceKindPersistentVolume, name)
+}
+
 func BackupResource(ctx context.Context, cl client.Client, backupObj runtime.Object, backupTime time.Time, backupSourceName, logPrefix string) (string, error) {
 	cleanObj := backupObj.DeepCopyObject()
 	err := sanitizeObject(cleanObj)
@@ -447,7 +434,7 @@ func BackupResource(ctx context.Context, cl client.Client, backupObj runtime.Obj
 		return "", fmt.Errorf("failed to sanitize object: %w", err)
 	}
 
-	datetime := backupTime.Format("20060102-150405")
+	datetime := backupTime.Format(backupDateFormat)
 	metaObj, err := meta.Accessor(cleanObj)
 	if err != nil {
 		return "", fmt.Errorf("failed to get object metadata: %w", err)
@@ -461,7 +448,7 @@ func BackupResource(ctx context.Context, cl client.Client, backupObj runtime.Obj
 
 	fmt.Printf("[%s]: Backup resource %s %s\n", logPrefix, resourceKind, metaObj.GetName())
 
-	backupName := fmt.Sprintf("%s-%s-%s", datetime, strings.ToLower(resourceKind), metaObj.GetName())
+	backupName := backupNameOf(backupTime, resourceKind, metaObj.GetName())
 	fmt.Printf("[%s]: Backup name %s\n", logPrefix, backupName)
 
 	cleanObj.GetObjectKind().SetGroupVersionKind(gvk)
@@ -480,6 +467,7 @@ func BackupResource(ctx context.Context, cl client.Client, backupObj runtime.Obj
 				BackupSourceLabelKey: backupSourceName,
 				ResourceKindLabelKey: resourceKind,
 			},
+			Annotations: map[string]string{BackupAnnotationOperatorReplicas: LabelValueTrue},
 		},
 		Spec: v1alpha1.CephMetadataBackupSpec{
 			Data: encoded,
@@ -489,8 +477,17 @@ func BackupResource(ctx context.Context, cl client.Client, backupObj runtime.Obj
 	err = retry.OnError(retry.DefaultBackoff, func(err error) bool {
 		return true
 	}, func() error {
-		err := cl.Create(ctx, backup)
-		return err
+		err := cl.Create(ctx, backup.DeepCopy())
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		// An earlier attempt of this run: the object may have changed since.
+		existing := &v1alpha1.CephMetadataBackup{}
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(backup), existing); err != nil {
+			return err
+		}
+		existing.Spec.Data = encoded
+		return cl.Update(ctx, existing)
 	})
 
 	if err != nil {
@@ -511,6 +508,8 @@ func sanitizeObject(obj runtime.Object) error {
 	metaObj.SetResourceVersion("")
 	metaObj.SetUID("")
 	metaObj.SetCreationTimestamp(metav1.Time{})
+	metaObj.SetDeletionTimestamp(nil)
+	metaObj.SetDeletionGracePeriodSeconds(nil)
 	metaObj.SetManagedFields(nil)
 	metaObj.SetFinalizers(nil)
 
@@ -537,178 +536,21 @@ func MigratePVsToNewSecret(ctx context.Context, cl client.Client, pvList *v1.Per
 			continue
 		}
 
-		needRecreate := false
-		if pv.Spec.CSI.ControllerExpandSecretRef != nil {
-			if pv.Spec.CSI.ControllerExpandSecretRef.Namespace != ModuleNamespace || pv.Spec.CSI.ControllerExpandSecretRef.Name != newSecretName {
-				fmt.Printf("[%s]: PV %s has different ControllerExpandSecretRef %s/%s (expected: %s/%s)\n", logPrefix, pv.Name, pv.Spec.CSI.ControllerExpandSecretRef.Namespace, pv.Spec.CSI.ControllerExpandSecretRef.Name, ModuleNamespace, newSecretName)
-				needRecreate = true
-			}
-		}
-
-		if pv.Spec.CSI.NodeStageSecretRef != nil {
-			if pv.Spec.CSI.NodeStageSecretRef.Namespace != ModuleNamespace || pv.Spec.CSI.NodeStageSecretRef.Name != newSecretName {
-				fmt.Printf("[%s]: PV %s has different NodeStageSecretRef %s/%s (expected: %s/%s)\n", logPrefix, pv.Name, pv.Spec.CSI.NodeStageSecretRef.Namespace, pv.Spec.CSI.NodeStageSecretRef.Name, ModuleNamespace, newSecretName)
-				needRecreate = true
-			}
-		}
-
-		needUpdate := false
-		if pv.Annotations != nil {
-			if pv.Annotations[PVAnnotationProvisionerDeletionSecretNamespace] != ModuleNamespace || pv.Annotations[PVAnnotationProvisionerDeletionSecretName] != newSecretName {
-				fmt.Printf("[%s]: PV %s has different provision deletion secret %s/%s (expected: %s/%s)\n", logPrefix, pv.Name, pv.Annotations[PVAnnotationProvisionerDeletionSecretNamespace], pv.Annotations[PVAnnotationProvisionerDeletionSecretName], ModuleNamespace, newSecretName)
-				needUpdate = true
-			}
-		} else {
-			pv.Annotations = make(map[string]string)
-			fmt.Printf("[%s]: PV %s doesn't have annotations\n", logPrefix, pv.Name)
-			needUpdate = true
-		}
-
-		if needRecreate {
-			fmt.Printf("[%s]: Recreating PV %s\n", logPrefix, pv.Name)
-			backupName, err := BackupResource(ctx, cl, pv, backupTime, backupSourceName, logPrefix)
-			if err != nil {
-				fmt.Printf("[%s]: Backup PV %s error %s\n", logPrefix, pv.Name, err)
-				return err
-			}
-
-			err = setRecreateLabelToBackupResource(ctx, cl, backupName, LabelValueFalse)
-			if err != nil {
-				fmt.Printf("[%s]: setRecreateLabelToBackupResource error %s\n", logPrefix, err)
-				return err
-			}
-
-			newPV := pv.DeepCopy()
-			newPV.ResourceVersion = ""
-			newPV.UID = ""
-			newPV.CreationTimestamp = metav1.Time{}
-			if newPV.Spec.CSI.NodeStageSecretRef != nil {
-				newPV.Spec.CSI.NodeStageSecretRef.Namespace = ModuleNamespace
-				newPV.Spec.CSI.NodeStageSecretRef.Name = newSecretName
-			}
-			if newPV.Spec.CSI.ControllerExpandSecretRef != nil {
-				newPV.Spec.CSI.ControllerExpandSecretRef.Namespace = ModuleNamespace
-				newPV.Spec.CSI.ControllerExpandSecretRef.Name = newSecretName
-			}
-			newPV.Annotations[PVAnnotationProvisionerDeletionSecretNamespace] = ModuleNamespace
-			newPV.Annotations[PVAnnotationProvisionerDeletionSecretName] = newSecretName
-
-			patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"finalizers":[]},"spec":{"persistentVolumeReclaimPolicy":"Retain"}}`))
-			if err := cl.Patch(ctx, pv, patch); err != nil {
-				return fmt.Errorf("failed to remove finalizers: %w", err)
-			}
-
-			err = cl.Delete(ctx, pv)
-			if err != nil {
-				fmt.Printf("[%s]: PV delete error %s\n", logPrefix, err)
-				return err
-			}
-
-			err = wait.PollUntilContextTimeout(ctx, 5*time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
-				pvList := &v1.PersistentVolumeList{}
-
-				err = cl.List(ctx, pvList)
-				if err != nil {
-					fmt.Printf("[%s]: PVList get error %s\n", logPrefix, err)
-					return false, err
-				}
-
-				for _, pvItem := range pvList.Items {
-					if pvItem.Name == newPV.Name {
-						fmt.Printf("[%s]: Waiting for PV %s to be deleted\n", logPrefix, newPV.Name)
-						fmt.Printf("[%s]: PV %s still exists: %+v\n", logPrefix, newPV.Name, pvItem)
-						// remove finalizers if exist
-						if len(pvItem.GetFinalizers()) > 0 {
-							fmt.Printf("[%s]: PV %s still has finalizers: %+v. Removing them\n", logPrefix, newPV.Name, pvItem.GetFinalizers())
-							patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"finalizers":[]}}`))
-							err = cl.Patch(ctx, &pvItem, patch)
-							if err != nil {
-								fmt.Printf("[%s]: PV patch error %s\n", logPrefix, err)
-								return false, err
-							}
-						}
-						return false, nil
-					}
-				}
-
-				fmt.Printf("[%s]: PersistentVolume %s deleted\n", logPrefix, newPV.Name)
-				return true, nil
-			})
-
-			if err != nil {
-				fmt.Printf("[%s]: error while waiting PersistentVolume deleting %s\n", logPrefix, err)
-				return err
-			}
-
-			err = cl.Create(ctx, newPV)
-			if err != nil {
-				if client.IgnoreAlreadyExists(err) != nil {
-					fmt.Printf("[%s]: PV create error %s\n", logPrefix, err)
-					return err
-				}
-				fmt.Printf("[%s]: PV %s already exists\n", logPrefix, newPV.Name)
-				err = restoreExistingPV(ctx, cl, newPV, newSecretName)
-				if err != nil {
-					fmt.Printf("[%s]: PV %s error %s\n", logPrefix, newPV.Name, err)
-					return err
-				}
-			}
-			fmt.Printf("[%s]: PV %s successfully migrated\n", logPrefix, pv.Name)
-
-			err = setRecreateLabelToBackupResource(ctx, cl, backupName, LabelValueTrue)
-			if err != nil {
-				fmt.Printf("[%s]: setRecreateLabelToBackupResource error %s\n", logPrefix, err)
-				return err
-			}
-		} else if needUpdate {
-			fmt.Printf("[%s]: Updating PV %s\n", logPrefix, pv.Name)
-			err := cl.Update(ctx, pv)
-			if err != nil {
-				fmt.Printf("[%s]: PV update error %s\n", logPrefix, err)
-				return err
-			}
-			fmt.Printf("[%s]: PV %s successfully migrated\n", logPrefix, pv.Name)
-		} else {
+		recreate, update := pvNeedsMigration(pv, newSecretName)
+		if !recreate && !update {
 			fmt.Printf("[%s]: PV %s doesn't need migration\n", logPrefix, pv.Name)
+			continue
 		}
+
+		fmt.Printf("[%s]: Migrating PV %s, recreate: %v\n", logPrefix, pv.Name, recreate)
+		if err := movePVToSecret(ctx, cl, pv, backupTime, newSecretName, backupSourceName, logPrefix); err != nil {
+			fmt.Printf("[%s]: PV %s migration error %s\n", logPrefix, pv.Name, err)
+			return err
+		}
+		fmt.Printf("[%s]: PV %s successfully migrated\n", logPrefix, pv.Name)
 	}
 
 	return nil
-}
-
-func restoreExistingPV(ctx context.Context, cl client.Client, newPV *v1.PersistentVolume, newSecretName string) error {
-	existing := &v1.PersistentVolume{}
-	if err := cl.Get(ctx, types.NamespacedName{Name: newPV.Name}, existing); err != nil {
-		return fmt.Errorf("failed to get existing PV %s: %w", newPV.Name, err)
-	}
-
-	if !pvHasSecretRefsOf(existing, newPV) {
-		return fmt.Errorf("PV %s was recreated outside the migration and does not reference secret %s/%s", newPV.Name, ModuleNamespace, newSecretName)
-	}
-
-	patchJSON := fmt.Sprintf(`{"spec":{"persistentVolumeReclaimPolicy":"%s"}}`, newPV.Spec.PersistentVolumeReclaimPolicy)
-	if err := cl.Patch(ctx, existing, client.RawPatch(types.MergePatchType, []byte(patchJSON))); err != nil {
-		return fmt.Errorf("failed to patch PV %s: %w", newPV.Name, err)
-	}
-
-	return nil
-}
-
-func pvHasSecretRefsOf(pv, want *v1.PersistentVolume) bool {
-	if pv.Spec.CSI == nil || want.Spec.CSI == nil {
-		return false
-	}
-
-	return sameSecretRef(pv.Spec.CSI.NodeStageSecretRef, want.Spec.CSI.NodeStageSecretRef) &&
-		sameSecretRef(pv.Spec.CSI.ControllerExpandSecretRef, want.Spec.CSI.ControllerExpandSecretRef)
-}
-
-func sameSecretRef(ref, want *v1.SecretReference) bool {
-	if ref == nil || want == nil {
-		return ref == want
-	}
-
-	return *ref == *want
 }
 
 func DisableCSIComponents(ctx context.Context, cl client.Client, logPrefix string) error {
@@ -826,25 +668,6 @@ func setRecreateLabelToBackupResource(ctx context.Context, cl client.Client, bac
 	cephMetadataBackup.Labels[PVRecreatedSuccesfullyLabelKey] = labelValue
 	err = cl.Update(ctx, cephMetadataBackup)
 	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func ScaleDeployment(ctx context.Context, cl client.Client, namespace, deploymentName string, replicas *int32) error {
-	deployment := &appsv1.Deployment{}
-	err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: deploymentName}, deployment)
-	if err != nil {
-		fmt.Printf("Cannot get prometheus-operator deployment: %s\n", err.Error())
-		return err
-	}
-
-	fmt.Printf("Scaling prometheus-operator deployment replicas down\n")
-	deployment.Spec.Replicas = replicas
-	err = cl.Update(ctx, deployment)
-	if err != nil {
-		fmt.Printf("Cannot update prometheus-operator deployment: %s\n", err.Error())
 		return err
 	}
 

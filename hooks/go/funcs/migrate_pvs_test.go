@@ -170,8 +170,9 @@ func TestMigratePVsToNewSecretContinuesAfterExistingMigratedPV(t *testing.T) {
 		}
 	}
 
-	if got := getMigratePV(t, cl, "pvc-a").Spec.PersistentVolumeReclaimPolicy; got != v1.PersistentVolumeReclaimDelete {
-		t.Errorf("PV pvc-a reclaim policy %s, want %s", got, v1.PersistentVolumeReclaimDelete)
+	// Somebody else has created it with Retain.
+	if got := getMigratePV(t, cl, "pvc-a").Spec.PersistentVolumeReclaimPolicy; got != v1.PersistentVolumeReclaimRetain {
+		t.Errorf("PV pvc-a reclaim policy %s, want %s", got, v1.PersistentVolumeReclaimRetain)
 	}
 }
 
@@ -317,8 +318,9 @@ func TestMigratePVsToNewSecretContinuesAfterExistingPVWithoutControllerExpandSec
 			t.Errorf("backup of PV %s has %s=%q, want %q", name, PVRecreatedSuccesfullyLabelKey, got, LabelValueTrue)
 		}
 	}
-	if got := getMigratePV(t, cl, "pvc-a").Spec.PersistentVolumeReclaimPolicy; got != v1.PersistentVolumeReclaimDelete {
-		t.Errorf("PV pvc-a reclaim policy %s, want %s", got, v1.PersistentVolumeReclaimDelete)
+	// Somebody else has created it with Retain.
+	if got := getMigratePV(t, cl, "pvc-a").Spec.PersistentVolumeReclaimPolicy; got != v1.PersistentVolumeReclaimRetain {
+		t.Errorf("PV pvc-a reclaim policy %s, want %s", got, v1.PersistentVolumeReclaimRetain)
 	}
 }
 
