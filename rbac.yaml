@@ -91,11 +91,6 @@ resources:
         - watch
   - group: storage.deckhouse.io
     resource: cephclusterconnections/sensitive
-    system:
-      manager:
-        - get
-        - list
-        - watch
     legacy:
       ClusterAdmin:
         - get

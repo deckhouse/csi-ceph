@@ -63,14 +63,6 @@ rules:
 - apiGroups:
   - storage.deckhouse.io
   resources:
-  - cephclusterconnections/sensitive
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - storage.deckhouse.io
-  resources:
   - cephstorageclasses
   verbs:
   - create
@@ -96,7 +88,6 @@ rules:
     resources:
       - cephclusterconnections
       - cephclusterauthentications
-      - cephclusterconnections/sensitive
       - cephclusterauthentications/sensitive
     verbs:
       - get

@@ -102,20 +102,26 @@ func TestAdminKubeconfigReadsSensitiveFields(t *testing.T) {
 	}
 }
 
-func TestOnlyClusterAdminAndStorageManagerReadSensitiveFields(t *testing.T) {
+func TestUserRolesReadingSensitiveFields(t *testing.T) {
+	allowed := map[string][]string{
+		"cephclusterconnections/sensitive":     {"ClusterAdmin"},
+		"cephclusterauthentications/sensitive": {"ClusterAdmin", "manager"},
+	}
 	for _, version := range deckhouseVersions {
 		t.Run(version, func(t *testing.T) {
 			readers := map[string]bool{}
+			managerRole := false
 			for _, obj := range render(t, version) {
 				if obj["kind"] != "ClusterRole" || !isUserRole(obj) {
 					continue
 				}
+				role := userRole(obj)
+				managerRole = managerRole || role == "manager"
 				for _, resource := range sensitiveResources {
 					if len(granted(obj, resource)) == 0 {
 						continue
 					}
-					role := userRole(obj)
-					if role != "ClusterAdmin" && role != "manager" {
+					if !slices.Contains(allowed[resource], role) {
 						t.Errorf("%s (%s) grants %v on %s", name(obj), role, granted(obj, resource), resource)
 						continue
 					}
@@ -123,8 +129,11 @@ func TestOnlyClusterAdminAndStorageManagerReadSensitiveFields(t *testing.T) {
 					readers[role+" "+resource] = true
 				}
 			}
-			for _, role := range []string{"ClusterAdmin", "manager"} {
-				for _, resource := range sensitiveResources {
+			if !managerRole {
+				t.Error("no role is aggregated to the storage manager")
+			}
+			for resource, roles := range allowed {
+				for _, role := range roles {
 					if !readers[role+" "+resource] {
 						t.Errorf("no %s role grants %s", role, resource)
 					}
