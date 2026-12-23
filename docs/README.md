@@ -55,14 +55,17 @@ Both monitor ports and both messenger protocols are needed because different cli
 | RBD volume on a node (kernel) | 3300 | msgr2 |
 | CephFS volume on a node (kernel) | 6789 | msgr1 |
 
-When `msCrcData` is `false`, the kernel uses msgr1 for RBD volumes as well.
+When `msCrcData` is `false`, the kernel uses msgr1 for RBD volumes as well. When every monitor is listed with port 3300, a CephFS volume uses port 3300 and msgr2.
 
 ### Which port to use in the monitors list
 
 Use port 6789 in `spec.monitors`, and open port 3300 too:
 
-- Listing **only** port 3300 is supported for RBD, but does not work for CephFS. The module does not set the `ms_mode` option of the CephFS kernel client, and without it the client speaks msgr1, while port 3300 accepts msgr2 only. Volumes are created, but not mounted: the mount fails after about a minute with `mount error: no mds (Metadata Server) is up`, and the kernel log of the node shows `libceph: mon0 (1)10.0.0.10:3300 socket closed (con state V1_BANNER)`.
-- Listing each monitor twice, with port 3300 and with port 6789, works for both volume types, but has no advantage: a CephFS mount takes several seconds longer when the kernel picks an address with port 3300 first.
+- Listing **only** port 3300, for every monitor, works for both volume types. The module then mounts CephFS volumes with the `ms_mode=prefer-crc` option, and the kernel uses msgr2 for the monitors and the other components. Two conditions apply to CephFS:
+  - The nodes run Linux 5.11 or later. Older kernels, such as 5.10 in Debian 11, do not have msgr2 and do not know the option, so CephFS volumes are not mounted on them. Use port 6789 if the cluster has such nodes.
+  - `msCrcData` is `true`. With `false` the kernel can use only msgr1, which port 3300 does not accept.
+- Listing each monitor twice, with port 3300 and with port 6789, works for both volume types, but has no advantage: a CephFS mount takes several seconds longer when the kernel picks an address with port 3300 first. If at least one monitor of the Ceph cluster is listed with another port, including in another `CephClusterConnection` with the same `clusterID`, CephFS volumes are mounted over msgr1.
+- After the port in the list is changed, mounted CephFS volumes keep their connection, and the new port is used by the next mounts.
 - Leaving port 3300 closed does not work with any list if the monitors have msgr2 enabled, that is, `ceph mon dump` shows both port 3300 and port 6789 for them. The CSI driver learns the msgr2 addresses from the monitors and does not return to port 6789; the operation fails after 5 minutes with `Connection timed out`.
 
 To find a closed port, see the [FAQ](/modules/csi-ceph/faq.html#why-are-volumes-neither-created-nor-mounted-while-the-monitors-are-reachable).

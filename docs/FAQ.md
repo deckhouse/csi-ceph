@@ -412,6 +412,7 @@ Most often because a port of the OSDs, managers or metadata servers, or port 330
 - The port of the active manager is closed: RBD volumes are created and mounted, but not deleted, and CephFS volumes are neither created nor mounted.
 - The port of a metadata server is closed: CephFS volumes are created, but not mounted. The log of `csi-node-cephfs` has `mount error 110 = Connection timed out` about 3 minutes later.
 - Only the msgr1 ports of the OSDs are closed: a Pod with a CephFS volume starts, but its reads and writes hang.
+- Every monitor is listed with port 3300 and the node runs a kernel older than 5.11, or `msCrcData` of the module is `false`: CephFS volumes are created, but not mounted. See [which port to use](/modules/csi-ceph/#which-port-to-use-in-the-monitors-list).
 
 The error with `already exists` does not mean that the volume exists. Restarting the driver does not help while the port is closed. After it is opened, volumes are created and mounted without restarting anything, within two minutes.
 

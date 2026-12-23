@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"slices"
 	"strconv"
@@ -37,6 +38,14 @@ import (
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/internal"
 	"github.com/deckhouse/sds-common-lib/conditions"
 	"github.com/deckhouse/sds-common-lib/logger"
+)
+
+const (
+	// msgr2MonitorPort is the port on which Ceph monitors speak msgr2 only.
+	msgr2MonitorPort = "3300"
+	// msgr2MountOption makes the CephFS kernel client speak msgr2, without
+	// encryption unless the cluster requires it.
+	msgr2MountOption = "ms_mode=prefer-crc"
 )
 
 func validateCephClusterConnectionSpec(cephClusterConnection *v1alpha1.CephClusterConnection) (bool, string) {
@@ -330,6 +339,7 @@ func generateSharedClusterConfig(log logger.Logger, cephClusterConnection *v1alp
 	clusterConfig := generateClusterConfig(rbdConnection, controllerNamespace)
 	clusterConfig.CephFS = generateClusterConfig(cephFSConnection, controllerNamespace).CephFS
 	clusterConfig.Monitors = sharedMonitors(rbdConnection, candidates)
+	clusterConfig.CephFS.KernelMountOptions = cephFSKernelMountOptions(clusterConfig.Monitors)
 
 	rbdConflicts := configConflicts(usage, clusterID, v1alpha1.CephStorageClassTypeRBD, controllerNamespace, rbdConnection, candidates)
 	cephFSConflicts := configConflicts(usage, clusterID, v1alpha1.CephStorageClassTypeCephFS, controllerNamespace, cephFSConnection, candidates)
@@ -369,6 +379,27 @@ func sharedMonitors(first *v1alpha1.CephClusterConnection, candidates []v1alpha1
 		}
 	}
 	return monitors
+}
+
+// cephFSKernelMountOptions returns the options ceph-csi adds to every kernel
+// mount of a CephFS volume of an entry with these monitors.
+//
+// Without ms_mode the kernel client speaks msgr1, which port 3300 does not
+// accept, and with a msgr2 mode it does not connect to port 6789. The option
+// is therefore set only when every monitor is listed with port 3300. It is
+// left out as well when msCrcData is off: the kernel cannot use msgr2 then,
+// and the CephFS StorageClasses carry ms_mode=legacy, which an option from the
+// entry would override, as ceph-csi puts it after theirs.
+func cephFSKernelMountOptions(monitors []string) string {
+	if len(monitors) == 0 || msCrcDataDisabled() {
+		return ""
+	}
+	for _, monitor := range monitors {
+		if _, port, err := net.SplitHostPort(monitor); err != nil || port != msgr2MonitorPort {
+			return ""
+		}
+	}
+	return msgr2MountOption
 }
 
 // pickClusterConnection returns the connection whose settings the

@@ -63,8 +63,9 @@ type CephClusterConnectionSpec struct {
 
 	// List of ceph-mon IP addresses in the format `10.0.0.10:6789`.
 	//
-	// Use port 6789: if only port 3300 is listed, CephFS volumes are not mounted. Port 3300 must be open as well when
-	// the monitors have msgr2 enabled.
+	// Use port 6789, and open port 3300 as well when the monitors have msgr2 enabled. If every monitor is listed with
+	// port 3300, CephFS volumes are mounted over msgr2: this needs Linux 5.11 or later on the nodes and does not work
+	// when the `msCrcData` parameter of the module is `false`.
 	Monitors []string `json:"monitors"`
 
 	// Ceph user name.
@@ -130,6 +131,7 @@ type ClusterConfig struct {
 // +k8s:deepcopy-gen=true
 type CephFSConfig struct {
 	SubvolumeGroup             string          `json:"subvolumeGroup,omitempty"`
+	KernelMountOptions         string          `json:"kernelMountOptions,omitempty"`
 	ControllerPublishSecretRef SecretReference `json:"controllerPublishSecretRef"`
 }
 
