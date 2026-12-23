@@ -1,13 +1,3 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
-
-fixes:
-  - "CephFS volumes are mounted when every monitor in `spec.monitors` of a `CephClusterConnection` is listed with port 3300. The mount used to fail with `no mds (Metadata Server) is up`, since the kernel client spoke msgr1, which this port does not accept. The nodes need Linux 5.11 or later, and `msCrcData` has to be `true`; lists with port 6789 work as before."
-
-security:
-  - "The RBACv2 roles that manage the storage subsystem, such as `d8:manage:storage:manager`, no longer read the Ceph user key of a connection: on DKP 1.77 and later their holders get `<omitted>` instead of `spec.userKey` of a `CephClusterConnection`. They still create, change and delete connections. The `ClusterAdmin` access level and the cluster administrator (`cluster-admin`) still read the key."
-
-upgrade_notes:
-  - "New `CephStorageClass` resources accept only `ext4` and `xfs` as the file system of RBD volumes (`spec.fsType`, `spec.rbd.defaultFSType` in `v1alpha1`); any other value used to be stored as is. Existing classes with another value, such as `ext3`, keep working, but recreating one from its manifest is rejected: check the manifests before the upgrade."
-  - "Make `d8 backup cluster-config` backups as a cluster administrator (`cluster-admin`). A backup made with an RBACv2 role that manages the storage subsystem now holds `<omitted>` instead of the Ceph user key of every `CephClusterConnection`, and the connections cannot be restored from it."
