@@ -37,4 +37,34 @@ d8 k get cephstorageclasses.v1alpha1.storage.deckhouse.io
 
 Если в объекте есть значение `v1alpha1`, которое нельзя показать в `v1alpha2`, объект возвращается в `v1alpha2` с аннотациями `csi-ceph.storage.deckhouse.io/legacy-*`. В них сохраняется это значение для клиентов `v1alpha1`. У существующего объекта добавить, изменить или удалить эти аннотации через `v1alpha2` нельзя. Манифест, выгруженный в `v1alpha2`, можно создать заново как есть, вместе с аннотациями: по ним восстанавливаются значения `v1alpha1`. Отклоняются только аннотации со значениями, которые в новом объекте не приняла бы и сама `v1alpha1`.
 
+## Перевод манифестов на v1alpha2
+
+В манифесте `CephClusterConnection` достаточно сменить `apiVersion`. Если манифест `CephStorageClass` применяется командой `d8 k apply --server-side`, переведите его в два шага с тем же менеджером полей (field manager):
+
+1. Оставьте `apiVersion: storage.deckhouse.io/v1alpha1`, замените `clusterConnectionName` на `storageConnectionName` с тем же значением и удалите `clusterAuthenticationName`. Для типа `CephFS` удалите также `rbd`, для типа `RBD` оставьте его без изменений. Примените манифест.
+1. Смените `apiVersion` на `storage.deckhouse.io/v1alpha2`, замените `rbd.pool` на `pool`, а `rbd.defaultFSType` на `fsType`, сохранив значения, и примените его снова.
+
+Если в манифесте уже задан `storageConnectionName` и удалять нечего, пропустите первый шаг.
+
+Манифест после второго шага:
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha2
+kind: CephStorageClass
+metadata:
+  name: ceph-rbd
+spec:
+  storageConnectionName: ceph
+  reclaimPolicy: Delete
+  type: RBD
+  pool: kubernetes
+  fsType: ext4
+```
+
+```shell
+d8 k apply --server-side -f class.yaml
+```
+
+Если пропустить первый шаг, когда он нужен, сервер API отклонит манифест с ошибкой `Field 'storageConnectionName' is required` или `Conversion annotations are maintained by the API server`, а объект не изменится.
+
 <!-- SCHEMA -->

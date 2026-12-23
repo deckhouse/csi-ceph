@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/deckhouse/csi-ceph/api v0.0.0-20250314071238-6a7df30c52cc
-	github.com/deckhouse/sds-common-lib v0.32.1
+	github.com/deckhouse/sds-common-lib v0.32.2
 	github.com/ceph/go-ceph v0.43.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-cmp v0.7.0

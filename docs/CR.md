@@ -37,4 +37,34 @@ The other fields are the same in both versions.
 
 When an object has a `v1alpha1` value that `v1alpha2` cannot show, it is returned in `v1alpha2` with annotations `csi-ceph.storage.deckhouse.io/legacy-*`. They keep the value for `v1alpha1` clients. On an existing object, the annotations cannot be added, changed or removed through `v1alpha2`. A manifest exported in `v1alpha2` can be created again as is, with the annotations: they restore the `v1alpha1` values. Only annotations with values that `v1alpha1` itself would reject in a new object are refused.
 
+## Switching manifests to v1alpha2
+
+A `CephClusterConnection` manifest needs only the new `apiVersion`. If a `CephStorageClass` manifest is applied with `d8 k apply --server-side`, switch it in two steps with the same field manager:
+
+1. Keep `apiVersion: storage.deckhouse.io/v1alpha1`, replace `clusterConnectionName` with `storageConnectionName` of the same value and remove `clusterAuthenticationName`. For the `CephFS` type, also remove `rbd`; for the `RBD` type, leave it as is. Apply the manifest.
+1. Change `apiVersion` to `storage.deckhouse.io/v1alpha2`, replace `rbd.pool` with `pool` and `rbd.defaultFSType` with `fsType`, keep their values, and apply it again.
+
+If the manifest already sets `storageConnectionName` and there is nothing to remove, skip the first step.
+
+The manifest after the second step:
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha2
+kind: CephStorageClass
+metadata:
+  name: ceph-rbd
+spec:
+  storageConnectionName: ceph
+  reclaimPolicy: Delete
+  type: RBD
+  pool: kubernetes
+  fsType: ext4
+```
+
+```shell
+d8 k apply --server-side -f class.yaml
+```
+
+If the first step is needed but skipped, the API server rejects the manifest with `Field 'storageConnectionName' is required` or `Conversion annotations are maintained by the API server`, and the object stays unchanged.
+
 <!-- SCHEMA -->
