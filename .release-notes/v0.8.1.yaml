@@ -1,0 +1,20 @@
+date: "2026-12-23"
+summary: "An interrupted migration of volumes from the former ceph-csi module completes without losing volumes, and `CephStorageClass` no longer loses fields on a new installation."
+
+highlights:
+  - "If the migration from the ceph-csi module was interrupted, a rerun completes it and keeps the `PersistentVolume` objects and the data in Ceph."
+  - "On a new installation, a `v1alpha2` manifest applied before the controller starts is rejected with a clear error instead of being stored without some of its fields."
+
+fixes:
+  - "After a failure during the migration from the ceph-csi module, a rerun could fail to restore a `PersistentVolume`, leave it with the `Retain` policy for good, or return the `Delete` policy although its `PersistentVolumeClaim` had been deleted. In the last case the CSI driver deleted the volume in Ceph."
+  - "A volume whose `PersistentVolumeClaim` was deleted or created anew keeps the `Retain` policy after the migration. The migration does not change a `Retain` policy set by an administrator."
+  - "After an interrupted migration, `prometheus-operator` is no longer left with zero replicas."
+  - "On a new installation, a `v1alpha2` `CephStorageClass` created before the controller started was stored without `spec.pool`, `spec.fsType` and `spec.storageConnectionName`. Such a request now fails with `conversion webhook ... failed`, and nothing is stored: repeat it once the controller is ready."
+
+security:
+  - "The key of the Ceph user no longer gets into the errors and the log of the migration."
+
+upgrade_notes:
+  - "If your migration from the ceph-csi module was interrupted, upgrade to this version before continuing it."
+  - "After the migration, check the volumes with the `Retain` policy: volumes in Ceph that are no longer needed have to be deleted manually. The module does not change the policy of volumes that earlier versions left with `Retain`."
+  - "If the module was installed from scratch and `v1alpha2` manifests were applied before the controller started, check the fields of `CephStorageClass`. The upgrade does not restore lost fields: apply the manifests again."
