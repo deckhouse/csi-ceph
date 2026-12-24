@@ -199,7 +199,7 @@ spec:
                           Тип условия. `Ready` принимает значение `True`, когда StorageClass
                           и VolumeSnapshotClass созданы и подключение `Ready`, и `False` — если проход
                           reconcile завершился ошибкой или подключение не `Ready`. `DeprecatedFieldsInUse`
-                          равно `True`, пока в ресурсе в том виде, в котором его хранит `v1alpha1`, задано
+                          равно `True`, пока в ресурсе в том виде, в котором его показывает `v1alpha1`, задано
                           `clusterConnectionName` или `clusterAuthenticationName`; сообщение называет поля
                           и что сделать. На `Ready` оно не влияет. Пока контроллер не обработал ресурс в первый раз, условие
                           отсутствует.

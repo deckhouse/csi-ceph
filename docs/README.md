@@ -92,8 +92,6 @@ To connect to a Ceph cluster, follow the step-by-step instructions below. Execut
    d8 k -n d8-csi-ceph get pod -owide -w
    ```
 
-1. Wait until the `v1alpha2` API is ready, as described in [Custom Resources](/modules/csi-ceph/cr.html): objects created in this version earlier can lose fields.
-
 1. To configure the connection to the Ceph cluster, apply the [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) resource.
 
    Example command:

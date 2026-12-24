@@ -40,6 +40,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -109,13 +110,18 @@ func Register(mgr manager.Manager) error {
 	if err != nil {
 		return fmt.Errorf("create core client: %w", err)
 	}
+	objects, err := dynamic.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("create storage migration client: %w", err)
+	}
 	path := filepath.Join(opts.CertDir, caFileName)
 	serving := &atomic.Bool{}
 	log := mgr.GetLogger().WithName("conversion")
 	initializer := &bootstrap{client: client, caPath: path, activeCA: ca, serving: serving, log: log}
-	// The reconcilers still use the stored v1alpha1 API. Start the manager
-	// and its liveness probe while preparing conversion, but keep the TLS
-	// endpoint gated until the active CA is published for both CRDs.
+	// The reconcilers use v1alpha1 while objects are stored as v1alpha2, so
+	// their informers sync only once conversion works. Start the manager and
+	// its liveness probe while preparing conversion, but keep the TLS endpoint
+	// gated until the active CA is published for both CRDs.
 	// A running replica keeps its certificate while the Secret changes.
 	// Without GetCertificate controller-runtime would reload it independently
 	// of CA publication and the Deployment rollout.
@@ -135,6 +141,12 @@ func Register(mgr manager.Manager) error {
 	}
 	if err := mgr.Add(&writer{client: client, caPath: path, pods: pods, log: log}); err != nil {
 		return fmt.Errorf("add conversion writer: %w", err)
+	}
+	if err := mgr.Add(&migrator{
+		crds: client.ApiextensionsV1().CustomResourceDefinitions(), objects: objects,
+		caPath: path, firstPass: make(map[string]string), log: log,
+	}); err != nil {
+		return fmt.Errorf("add storage migrator: %w", err)
 	}
 	checker := &readiness{client: client, ca: ca, serving: serving}
 	if err := mgr.AddReadyzCheck("conversion", checker.readyCheck); err != nil {

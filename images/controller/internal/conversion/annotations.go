@@ -19,8 +19,8 @@ package conversion
 import "encoding/json"
 
 // The annotations hold what v1alpha1 can express and v1alpha2 cannot. They
-// exist only on the v1alpha2 representation: the conversion back to v1alpha1
-// restores the fields and drops them, so etcd never holds them.
+// exist only on the v1alpha2 representation, which is the stored one: the
+// conversion back to v1alpha1 restores the fields and drops them.
 // templates/controller/conversion-markers.yaml lists the same keys.
 const (
 	annotationPrefix                = "csi-ceph.storage.deckhouse.io/"

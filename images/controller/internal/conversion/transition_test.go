@@ -17,51 +17,33 @@ limitations under the License.
 package conversion
 
 import (
-	"encoding/pem"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
+	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
-
-	"github.com/deckhouse/sds-common-lib/conversion"
-	"github.com/deckhouse/sds-common-lib/crdtest"
 )
 
 // Managed fields are tracked per API version, so a manager that applied the
 // former fields cannot switch to v1alpha2 in one step.
 func TestServerSideApplySwitchesVersionAfterCanonicalFields(t *testing.T) {
-	env, err := crdtest.Start(crdtest.Options{CRDPaths: []string{"../../../../crds"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := env.Stop(); err != nil {
-			t.Error(err)
-		}
-	})
+	m := startMigrationEnv(t)
 	ctx := t.Context()
-	api := dynamic.NewForConfigOrDie(env.Config)
-	old, current := api.Resource(gvr(oldVersion, classes)), api.Resource(gvr(newVersion, classes))
-	server := httptest.NewTLSServer(routes())
-	t.Cleanup(server.Close)
-
-	// enableConversion waits for an object with a status to convert.
+	api := m.api
+	for _, resource := range []string{classes, connections} {
+		m.enableConversion(t, resource)
+	}
 	const probe = "transition-probe"
-	if _, err := old.Create(ctx, object(t, oldVersion, classes, probe, `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","defaultFSType":"xfs"}}`), metav1.CreateOptions{}); err != nil {
+	if _, err := m.resource(newVersion, classes).Create(ctx, object(t, newVersion, classes, probe, probeSpecs[classes]), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	patch(t, old, probe, `{"status":`+oldStatus+`}`, "status")
-	url, ca := server.URL+conversion.Path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	enableConversion(t, api, classes, url, ca)
-	installConversionPolicy(t, kubernetes.NewForConfigOrDie(env.Config))
+	installConversionPolicy(t, m.core)
 	waitFor(t, "the admission policy", func() bool {
-		_, err := current.Patch(ctx, probe, types.MergePatchType, annotationPatch(legacyRBD, "{}"), metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
+		_, err := m.resource(newVersion, classes).Patch(ctx, probe, types.MergePatchType, annotationPatch(legacyRBD, "{}"), metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
 		return apierrors.IsForbidden(err)
 	})
 
@@ -103,16 +85,102 @@ func TestServerSideApplySwitchesVersionAfterCanonicalFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { tt.check(t, api, classes) })
 	}
 
-	connection := `{"clusterID":"id","monitors":["10.0.0.1:6789"],"userID":"admin","userKey":"` + testUserKey + `"}`
-	connectionClient := api.Resource(gvr(oldVersion, connections))
-	if _, err := connectionClient.Create(ctx, object(t, oldVersion, connections, probe, connection), metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	patch(t, connectionClient, probe, `{"status":`+oldStatus+`}`, "status")
-	enableConversion(t, api, connections, url, ca)
+	connection := probeSpecs[connections]
 	t.Run("connection", func(t *testing.T) {
 		transition{name: "connection", canonical: connection, current: connection}.check(t, api, connections)
 	})
+}
+
+// A rollback to the transition release makes v1alpha1 the storage version again
+// and rewrites nothing.
+func TestStorageRollback(t *testing.T) {
+	m := startMigrationEnv(t)
+	ctx := t.Context()
+	for _, resource := range []string{classes, connections} {
+		t.Run(resource, func(t *testing.T) {
+			old, current := m.resource(oldVersion, resource), m.resource(newVersion, resource)
+			m.useLegacyStorage(t, resource)
+			m.enableConversion(t, resource)
+			created := map[string]*unstructured.Unstructured{}
+			for _, o := range storedObjects {
+				if o.resource != resource || o.lax {
+					continue
+				}
+				if _, err := old.Create(ctx, object(t, oldVersion, resource, o.name, o.spec), metav1.CreateOptions{}); err != nil {
+					t.Fatalf("create %s: %s", o.name, apierrors.ReasonForError(err))
+				}
+				patch(t, old, o.name, `{"status":`+o.status+`}`, "status")
+				created[o.name] = get(t, old, o.name)
+			}
+			m.moveToV1alpha2(t, resource)
+			checkpoint := m.updateCRD(t, resource, func(crd *extv1.CustomResourceDefinition) {
+				crd.Annotations = map[string]string{rewriteAnnotation: rewriteID(crd)}
+			})
+			if needsRewrite(checkpoint) {
+				t.Fatal("a completed rewrite must not repeat")
+			}
+
+			// GET reads etcd. LIST may come from the watch cache, which keeps
+			// objects converted before the webhook went away.
+			readable := func(client dynamic.ResourceInterface) bool {
+				t.Helper()
+				m.offline.Store(true)
+				defer m.offline.Store(false)
+				failed := 0
+				for name := range created {
+					if _, err := client.Get(ctx, name, metav1.GetOptions{}); err != nil {
+						failed++
+					}
+				}
+				if failed != 0 && failed != len(created) {
+					t.Fatalf("%d of %d objects need conversion", failed, len(created))
+				}
+				return failed == 0
+			}
+			requireSpecs := func() {
+				t.Helper()
+				for name, before := range created {
+					requireUnchanged(t, before, get(t, old, name))
+				}
+			}
+			rollForward := func() {
+				t.Helper()
+				// The CRD change invalidates the checkpoint of the first upgrade.
+				crd := m.setStorage(t, resource, newVersion)
+				if !needsRewrite(crd) {
+					t.Fatal("rolling forward must repeat the rewrite")
+				}
+				m.waitEncoder(t, resource)
+				if err := (&migrator{crds: m.crds, objects: m.api}).rewrite(ctx, crd); err != nil {
+					t.Fatal(err)
+				}
+				requireSpecs()
+				if !readable(current) {
+					t.Fatal("rolling forward left objects in v1alpha1")
+				}
+			}
+
+			m.setStorage(t, resource, oldVersion)
+			m.waitEncoder(t, resource)
+			requireSpecs()
+			if readable(old) || !readable(current) {
+				t.Fatal("the rollback itself must leave the objects stored as v1alpha2")
+			}
+			rollForward()
+
+			// A no-op patch of every object rewrites them back.
+			m.setStorage(t, resource, oldVersion)
+			m.waitEncoder(t, resource)
+			for name := range created {
+				patch(t, old, name, `{}`)
+			}
+			requireSpecs()
+			if !readable(old) || readable(current) {
+				t.Fatal("objects are not stored as v1alpha1 after the patch")
+			}
+			rollForward()
+		})
+	}
 }
 
 // transition is a manifest on its way to v1alpha2. An empty former means that

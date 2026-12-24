@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/deckhouse/csi-ceph/api v0.0.0-20251016081727-8de00d43187a
-	github.com/deckhouse/sds-common-lib v0.32.2
+	github.com/deckhouse/sds-common-lib v0.32.3
 	github.com/deckhouse/module-sdk v0.14.2
 	github.com/google/go-cmp v0.7.0
 	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
@@ -13,6 +13,7 @@ require (
 	k8s.io/apimachinery v0.37.4
 	k8s.io/client-go v0.37.4
 	sigs.k8s.io/controller-runtime v0.25.3
+	sigs.k8s.io/yaml v1.6.0
 )
 
 require (
@@ -97,7 +98,6 @@ require (
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
-	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
 replace github.com/deckhouse/csi-ceph/api => ../../api

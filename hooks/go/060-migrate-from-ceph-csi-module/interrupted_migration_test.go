@@ -44,6 +44,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/deckhouse/csi-ceph/api/v1alpha1"
+	"github.com/deckhouse/csi-ceph/api/v1alpha2"
 	oldApi "github.com/deckhouse/csi-ceph/hooks/go/api/v1alpha1"
 	"github.com/deckhouse/csi-ceph/hooks/go/funcs"
 )
@@ -488,7 +489,7 @@ func newCluster(t *testing.T, objects ...client.Object) client.WithWatch {
 	t.Cleanup(func() { funcs.PVDeletionPollInterval = interval })
 	// Only what the hook uses: the fake client maps the whole scheme on every write.
 	s := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, snapv1.AddToScheme, oldApi.AddToScheme, v1alpha1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, snapv1.AddToScheme, oldApi.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme} {
 		if err := add(s); err != nil {
 			t.Fatal(err)
 		}

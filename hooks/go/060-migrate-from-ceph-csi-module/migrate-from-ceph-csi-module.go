@@ -18,6 +18,7 @@ package hooks_common
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,11 +31,12 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/deckhouse/csi-ceph/api/v1alpha1"
+	"github.com/deckhouse/csi-ceph/api/v1alpha2"
 	oldApi "github.com/deckhouse/csi-ceph/hooks/go/api/v1alpha1"
 	funcs "github.com/deckhouse/csi-ceph/hooks/go/funcs"
 )
@@ -146,8 +148,6 @@ func migrateDriversAndSnapshots(ctx context.Context, cl client.Client, unrecorde
 
 	pvList := &v1.PersistentVolumeList{}
 	var restoredPVs []funcs.PVRestore
-	cephClusterConnectionList := &v1alpha1.CephClusterConnectionList{}
-	cephStorageClassList := &v1alpha1.CephStorageClassList{}
 
 	if len(cephCSIDriverListToMigrate.Items) != 0 {
 		pvRestores, err := funcs.PendingPVRestores(ctx, cl, CephCSIMigrateBackupSource, LogPrefix)
@@ -159,21 +159,20 @@ func migrateDriversAndSnapshots(ctx context.Context, cl client.Client, unrecorde
 		fmt.Printf("[%s]: Found %d CephCSIDrivers to migrate. Starting migration for them\n", LogPrefix, len(cephCSIDriverListToMigrate.Items))
 
 		// Only a successful run of the hook lets Helm bring the CSI components
-		// back, so find out what can fail before they are removed.
-		err = cl.List(ctx, cephClusterConnectionList)
+		// back, so find out what can fail before they are removed: the reads that
+		// may need the conversion webhook and resources the API server refuses.
+		existing, err := existingCephResources(ctx, cl, cephCSIDriverListToMigrate.Items)
 		if err != nil {
-			fmt.Printf("[%s]: CephClusterConnectionList get error %s\n", LogPrefix, err.Error())
+			fmt.Printf("[%s]: Nothing is migrated: %s\n", LogPrefix, err.Error())
 			return err
 		}
-
-		err = cl.List(ctx, cephStorageClassList)
+		err = cl.List(ctx, pvList)
 		if err != nil {
-			fmt.Printf("[%s]: CephStorageClassList get error %s\n", LogPrefix, err.Error())
+			fmt.Printf("[%s]: PVList get error %s\n", LogPrefix, err.Error())
 			return err
 		}
-
 		for i := range cephCSIDriverListToMigrate.Items {
-			err = validateResources(ctx, cl, &cephCSIDriverListToMigrate.Items[i], cephClusterConnectionList, cephStorageClassList)
+			err = validateResources(ctx, cl, &cephCSIDriverListToMigrate.Items[i], existing, classesInUse(pvList, pvRestores))
 			if err != nil {
 				fmt.Printf("[%s]: CephCSIDriver %s cannot be migrated: %s\n", LogPrefix, cephCSIDriverListToMigrate.Items[i].Name, err.Error())
 				return err
@@ -192,10 +191,21 @@ func migrateDriversAndSnapshots(ctx context.Context, cl client.Client, unrecorde
 			fmt.Printf("[%s]: RestorePVs error %s\n", LogPrefix, err.Error())
 			return err
 		}
+		pvList = &v1.PersistentVolumeList{}
 		err = cl.List(ctx, pvList)
 		if err != nil {
 			fmt.Printf("[%s]: PVList get error %s\n", LogPrefix, err.Error())
 			return err
+		}
+
+		// All resources come before the first PV: one that is not what the
+		// migration expects must stop it with every PV intact.
+		for i := range cephCSIDriverListToMigrate.Items {
+			err = createResources(ctx, cl, &cephCSIDriverListToMigrate.Items[i], existing, classesInUse(pvList, nil))
+			if err != nil {
+				fmt.Printf("[%s]: CephCSIDriver %s: %s\n", LogPrefix, cephCSIDriverListToMigrate.Items[i].Name, err.Error())
+				return err
+			}
 		}
 	} else {
 		fmt.Printf("[%s]: No CephCSIDrivers found\n", LogPrefix)
@@ -227,27 +237,8 @@ func migrateDriversAndSnapshots(ctx context.Context, cl client.Client, unrecorde
 		newSecretName := CSICephSecretPrefix + cephClusterConnectionName
 		fmt.Printf("[%s]: New secret name %s\n", LogPrefix, newSecretName)
 
-		if funcs.GetClusterConnectionByName(cephClusterConnectionList, cephClusterConnectionName, LogPrefix) == nil {
-			fmt.Printf("[%s]: Creating new CephClusterConnection\n", LogPrefix)
-			err := cl.Create(ctx, newCephClusterConnection(&cephCSIDriver))
-			if err != nil {
-				err = withoutMessage(err)
-				fmt.Printf("[%s]: cephClusterConnection create error %s\n", LogPrefix, err.Error())
-				return err
-			}
-		}
-
 		for _, cephStorageClass := range newCephStorageClasses(&cephCSIDriver) {
 			fmt.Printf("[%s]: Processing %s StorageClass %s\n", LogPrefix, cephStorageClass.Spec.Type, cephStorageClass.Name)
-
-			if funcs.GetCephStorageClassByName(cephStorageClassList, cephStorageClass.Name, LogPrefix) == nil {
-				fmt.Printf("[%s]: Creating new CephStorageClass\n", LogPrefix)
-				err := cl.Create(ctx, cephStorageClass.DeepCopy())
-				if err != nil {
-					fmt.Printf("[%s]: CephStorageClass create error %s\n", LogPrefix, err.Error())
-					return err
-				}
-			}
 
 			err := funcs.MigratePVsToNewSecret(ctx, cl, pvList, BackupTime, cephStorageClass.Name, newSecretName, CephCSIMigrateBackupSource, LogPrefix)
 			if err != nil {
@@ -306,21 +297,172 @@ func driversToMigrate(ctx context.Context, cl client.Reader) (*oldApi.CephCSIDri
 	return drivers, err
 }
 
-// validateResources asks the API server whether it would accept the resources
-// the migration creates for the driver.
-func validateResources(ctx context.Context, cl client.Client, driver *oldApi.CephCSIDriver, connections *v1alpha1.CephClusterConnectionList, classes *v1alpha1.CephStorageClassList) error {
-	if funcs.GetClusterConnectionByName(connections, driver.Name, LogPrefix) == nil {
-		if err := cl.Create(ctx, newCephClusterConnection(driver), client.DryRunAll); err != nil {
-			return fmt.Errorf("validate CephClusterConnection %s: %w", driver.Name, withoutMessage(err))
+type cephResource struct{ kind, name string }
+
+func (r cephResource) create(ctx context.Context, cl client.Client, obj client.Object, opts ...client.CreateOption) error {
+	err := cl.Create(ctx, obj, opts...)
+	if r.kind == funcs.CephClusterConnectionKind {
+		return withoutMessage(err)
+	}
+	return err
+}
+
+// existingCephResources reads which of the resources the migration creates for
+// the drivers are already in the cluster.
+func existingCephResources(ctx context.Context, cl client.Reader, drivers []oldApi.CephCSIDriver) (map[cephResource]*unstructured.Unstructured, error) {
+	existing := map[cephResource]*unstructured.Unstructured{}
+	for i := range drivers {
+		resources := []cephResource{{funcs.CephClusterConnectionKind, drivers[i].Name}}
+		for _, class := range newCephStorageClasses(&drivers[i]) {
+			resources = append(resources, cephResource{funcs.CephStorageClassKind, class.Name})
+		}
+		for _, resource := range resources {
+			obj, err := funcs.GetCephResource(ctx, cl, resource.kind, resource.name)
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			existing[resource] = obj
 		}
 	}
-	for _, class := range newCephStorageClasses(driver) {
-		if funcs.GetCephStorageClassByName(classes, class.Name, LogPrefix) != nil {
-			continue
+	return existing, nil
+}
+
+// classesInUse tells which classes have PersistentVolumes the migration still
+// has to change for the secret, in the cluster or in the backups.
+func classesInUse(pvList *v1.PersistentVolumeList, restores []funcs.PVRestore) func(className, secretName string) bool {
+	return func(className, secretName string) bool {
+		return funcs.HasPVsToMigrate(pvList, className, secretName) ||
+			slices.ContainsFunc(restores, func(restore funcs.PVRestore) bool { return restore.PV.Spec.StorageClassName == className })
+	}
+}
+
+// validateResources checks the existing resources and asks the API server
+// whether it would accept the ones the migration creates for the driver.
+func validateResources(ctx context.Context, cl client.Client, driver *oldApi.CephCSIDriver, existing map[cephResource]*unstructured.Unstructured, inUse func(className, secretName string) bool) error {
+	return forEachResource(driver, inUse, func(resource cephResource, want client.Object, check func(*unstructured.Unstructured) error) error {
+		if obj := existing[resource]; obj != nil {
+			return check(obj)
 		}
-		if err := cl.Create(ctx, class, client.DryRunAll); err != nil {
-			return fmt.Errorf("validate CephStorageClass %s: %w", class.Name, err)
+		return client.IgnoreAlreadyExists(resource.create(ctx, cl, want, client.DryRunAll))
+	})
+}
+
+// createResources creates what existing does not have. An object that has
+// appeared since then is checked the same way.
+func createResources(ctx context.Context, cl client.Client, driver *oldApi.CephCSIDriver, existing map[cephResource]*unstructured.Unstructured, inUse func(className, secretName string) bool) error {
+	return forEachResource(driver, inUse, func(resource cephResource, want client.Object, check func(*unstructured.Unstructured) error) error {
+		if existing[resource] != nil {
+			return nil
 		}
+		fmt.Printf("[%s]: Creating new %s %s\n", LogPrefix, resource.kind, resource.name)
+		err := resource.create(ctx, cl, want)
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		obj, err := funcs.GetCephResource(ctx, cl, resource.kind, resource.name)
+		if err != nil {
+			return err
+		}
+		return check(obj)
+	})
+}
+
+// forEachResource calls do for the resources of the driver, with a check for an
+// object that is already there. Such an object stops the migration only when
+// PersistentVolumes would be moved to it and it leads to other data in Ceph:
+//   - of a connection these are the cluster and, for CephFS, the subvolume group;
+//   - of a class these are the type, the connection, the pool and the file system.
+//
+// All of them are immutable, so the object is somebody else's and cannot be
+// corrected in place. The user, its key and the monitors say how to reach the
+// same data and may have been changed by an administrator, for example when the
+// key was rotated. A wrong value is corrected in the connection later, and
+// nothing is lost until then.
+func forEachResource(driver *oldApi.CephCSIDriver, inUse func(className, secretName string) bool, do func(resource cephResource, want client.Object, check func(*unstructured.Unstructured) error) error) error {
+	secretName := CSICephSecretPrefix + driver.Name
+	classes := newCephStorageClasses(driver)
+	checker := func(resource cephResource, used bool, fields map[string]string) func(*unstructured.Unstructured) error {
+		return func(obj *unstructured.Unstructured) error {
+			err := sameFields(obj, fields)
+			if err != nil && !used {
+				fmt.Printf("[%s]: WARNING: %s %s: %s; no PersistentVolume is left to migrate for it\n", LogPrefix, resource.kind, resource.name, err)
+				return nil
+			}
+			return err
+		}
+	}
+
+	connection := newCephClusterConnection(driver)
+	resource := cephResource{funcs.CephClusterConnectionKind, connection.Name}
+	fields := map[string]string{"clusterID": connection.Spec.ClusterID}
+	if driver.Spec.CephFS != nil {
+		fields[subvolumeGroupField] = defaultSubvolumeGroup
+		if connection.Spec.CephFS != nil {
+			fields[subvolumeGroupField] = connection.Spec.CephFS.SubvolumeGroup
+		}
+	}
+	used := slices.ContainsFunc(classes, func(class *v1alpha2.CephStorageClass) bool { return inUse(class.Name, secretName) })
+	check := checker(resource, used, fields)
+	err := do(resource, connection, func(obj *unstructured.Unstructured) error {
+		if err := sameFields(obj, map[string]string{"userID": connection.Spec.UserID, "userKey": connection.Spec.UserKey}); err != nil {
+			fmt.Printf("[%s]: WARNING: %s %s is used as it is: %s\n", LogPrefix, resource.kind, resource.name, err)
+		}
+		return check(obj)
+	})
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", resource.kind, resource.name, err)
+	}
+
+	for _, class := range classes {
+		resource := cephResource{funcs.CephStorageClassKind, class.Name}
+		fields := map[string]string{
+			"type": class.Spec.Type, "cephFS.fsName": "", "pool|rbd.pool": class.Spec.Pool,
+			"storageConnectionName|clusterConnectionName": class.Spec.StorageConnectionName,
+		}
+		if class.Spec.CephFS != nil {
+			fields["cephFS.fsName"] = class.Spec.CephFS.FSName
+		}
+		if err := do(resource, class, checker(resource, inUse(class.Name, secretName), fields)); err != nil {
+			return fmt.Errorf("%s %s: %w", resource.kind, resource.name, err)
+		}
+	}
+	return nil
+}
+
+const (
+	subvolumeGroupField = "cephFS.subvolumeGroup"
+	// defaultSubvolumeGroup is what ceph-csi uses when the connection has none.
+	defaultSubvolumeGroup = "csi"
+)
+
+// sameFields compares string fields of the spec and names the ones that differ,
+// never their values: one of them is the user key. A field has one path for each
+// API version the object can be read in.
+func sameFields(obj *unstructured.Unstructured, want map[string]string) error {
+	if obj.GetDeletionTimestamp() != nil {
+		return errors.New("the existing object is being deleted")
+	}
+	var different []string
+	for paths, value := range want {
+		got := ""
+		for _, path := range strings.Split(paths, "|") {
+			if got == "" {
+				got, _, _ = unstructured.NestedString(obj.Object, append([]string{"spec"}, strings.Split(path, ".")...)...)
+			}
+		}
+		if paths == subvolumeGroupField && got == "" {
+			got = defaultSubvolumeGroup
+		}
+		if got != value {
+			different = append(different, paths)
+		}
+	}
+	if len(different) != 0 {
+		slices.Sort(different)
+		return fmt.Errorf("the existing object differs from the CephCSIDriver in %s", strings.Join(different, ", "))
 	}
 	return nil
 }
@@ -351,29 +493,29 @@ func withoutMessage(err error) error {
 	}}
 }
 
-func newCephClusterConnection(driver *oldApi.CephCSIDriver) *v1alpha1.CephClusterConnection {
-	connection := &v1alpha1.CephClusterConnection{}
+func newCephClusterConnection(driver *oldApi.CephCSIDriver) *v1alpha2.CephClusterConnection {
+	connection := &v1alpha2.CephClusterConnection{}
 	connection.Name = driver.Name
 	connection.Labels = map[string]string{CephCSIMigratedLabel: CephCSIMigratedLabelValueTrue}
-	connection.Spec = v1alpha1.CephClusterConnectionSpec{
+	connection.Spec = v1alpha2.CephClusterConnectionSpec{
 		Monitors:  driver.Spec.Monitors,
 		ClusterID: driver.Spec.ClusterID,
 		UserID:    driver.Spec.UserID,
 		UserKey:   driver.Spec.UserKey,
 	}
 	if driver.Spec.CephFS != nil && driver.Spec.CephFS.SubvolumeGroup != "" {
-		connection.Spec.CephFS = &v1alpha1.CephClusterConnectionSpecCephFS{SubvolumeGroup: driver.Spec.CephFS.SubvolumeGroup}
+		connection.Spec.CephFS = &v1alpha2.CephClusterConnectionSpecCephFS{SubvolumeGroup: driver.Spec.CephFS.SubvolumeGroup}
 	}
 	return connection
 }
 
-func newCephStorageClasses(driver *oldApi.CephCSIDriver) []*v1alpha1.CephStorageClass {
-	var classes []*v1alpha1.CephStorageClass
-	newClass := func(postfix, reclaimPolicy string, allowVolumeExpansion *bool) *v1alpha1.CephStorageClass {
-		class := &v1alpha1.CephStorageClass{}
+func newCephStorageClasses(driver *oldApi.CephCSIDriver) []*v1alpha2.CephStorageClass {
+	var classes []*v1alpha2.CephStorageClass
+	newClass := func(postfix, reclaimPolicy string, allowVolumeExpansion *bool) *v1alpha2.CephStorageClass {
+		class := &v1alpha2.CephStorageClass{}
 		class.Name = fmt.Sprintf("%s-%s", driver.Name, postfix)
 		class.Labels = map[string]string{CephCSIMigratedLabel: CephCSIMigratedLabelValueTrue}
-		class.Spec.ClusterConnectionName = driver.Name
+		class.Spec.StorageConnectionName = driver.Name
 		class.Spec.ReclaimPolicy = reclaimPolicy
 		if allowVolumeExpansion != nil && !*allowVolumeExpansion {
 			class.Labels[AllowVolumeExpansionLabelKey] = "false"
@@ -385,8 +527,8 @@ func newCephStorageClasses(driver *oldApi.CephCSIDriver) []*v1alpha1.CephStorage
 	if driver.Spec.CephFS != nil {
 		for _, old := range driver.Spec.CephFS.StorageClasses {
 			class := newClass(old.NamePostfix, old.ReclaimPolicy, old.AllowVolumeExpansion)
-			class.Spec.Type = v1alpha1.CephStorageClassTypeCephFS
-			class.Spec.CephFS = &v1alpha1.CephStorageClassCephFS{FSName: old.FsName}
+			class.Spec.Type = v1alpha2.CephStorageClassTypeCephFS
+			class.Spec.CephFS = &v1alpha2.CephStorageClassCephFS{FSName: old.FsName}
 			if old.Pool != "" {
 				if old.Pool != CephFSDefaultPool {
 					fmt.Printf("[%s]: Pool is not empty and is not equal to the default pool (%s). Please contact tech support for migration assistance if needed.\n", LogPrefix, CephFSDefaultPool)
@@ -402,8 +544,8 @@ func newCephStorageClasses(driver *oldApi.CephCSIDriver) []*v1alpha1.CephStorage
 	if driver.Spec.RBD != nil {
 		for _, old := range driver.Spec.RBD.StorageClasses {
 			class := newClass(old.NamePostfix, old.ReclaimPolicy, old.AllowVolumeExpansion)
-			class.Spec.Type = v1alpha1.CephStorageClassTypeRBD
-			class.Spec.RBD = &v1alpha1.CephStorageClassRBD{Pool: old.Pool, DefaultFSType: old.DefaultFSType}
+			class.Spec.Type = v1alpha2.CephStorageClassTypeRBD
+			class.Spec.Pool, class.Spec.FSType = old.Pool, old.DefaultFSType
 			onlyDiscard := len(old.MountOptions) == 1 && old.MountOptions[0] == DiscardMountOption
 			if len(old.MountOptions) > 0 && !onlyDiscard {
 				class.Labels[MountOptionsLabelKey] = strings.Join(old.MountOptions, ",")

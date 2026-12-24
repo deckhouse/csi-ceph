@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -47,6 +48,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	"github.com/deckhouse/csi-ceph/api/v1alpha1"
+	"github.com/deckhouse/csi-ceph/api/v1alpha2"
 	oldApi "github.com/deckhouse/csi-ceph/hooks/go/api/v1alpha1"
 )
 
@@ -55,6 +57,9 @@ const (
 
 	LabelValueTrue  = "true"
 	LabelValueFalse = "false"
+	// LabelValueInProgress is on a VolumeSnapshotClass that uses the new secret
+	// while its VolumeSnapshotContents may still use the old one.
+	LabelValueInProgress = "in-progress"
 
 	VSClassParametersClusterIDKey = "clusterID"
 
@@ -104,6 +109,7 @@ func NewKubeClient() (client.Client, error) {
 	var (
 		resourcesSchemeFuncs = []func(*apiruntime.Scheme) error{
 			v1alpha1.AddToScheme,
+			v1alpha2.AddToScheme,
 			clientgoscheme.AddToScheme,
 			extv1.AddToScheme,
 			v1.AddToScheme,
@@ -128,6 +134,11 @@ func NewKubeClient() (client.Client, error) {
 	return client.New(config, clientOpts)
 }
 
+// MigrateVSClassesAndVSContentsToNewSecret first moves the classes to the new
+// secret, then the contents, and marks the classes as migrated last. A content
+// made from the old class in between is found by the list that follows, and one
+// that comes even later, from a stale cache of the snapshot controller, by the
+// next run: contents are checked whether or not their class is complete.
 func MigrateVSClassesAndVSContentsToNewSecret(ctx context.Context, cl client.Client, migratedLabelKey, oldSecretPrefix, newSecretPrefix, logPrefix string) error {
 	vsClassList := &snapv1.VolumeSnapshotClassList{}
 	err := cl.List(ctx, vsClassList)
@@ -136,93 +147,135 @@ func MigrateVSClassesAndVSContentsToNewSecret(ctx context.Context, cl client.Cli
 		return err
 	}
 
+	// switchErr waits for the contents of the classes that are switched already.
+	switchErr := switchVSClasses(ctx, cl, vsClassList, migratedLabelKey, oldSecretPrefix, newSecretPrefix, logPrefix)
+
+	switched := map[string]*snapv1.VolumeSnapshotClass{}
+	for i := range vsClassList.Items {
+		vsClass := &vsClassList.Items[i]
+		label := vsClass.Labels[migratedLabelKey]
+		if slices.Contains(AllowedProvisioners, vsClass.Driver) && (label == LabelValueTrue || label == LabelValueInProgress) {
+			switched[vsClass.Name] = vsClass
+		}
+	}
+	if len(switched) == 0 {
+		return switchErr
+	}
+
 	vsContentList := &snapv1.VolumeSnapshotContentList{}
 	err = cl.List(ctx, vsContentList)
 	if err != nil {
 		fmt.Printf("[%s]: VolumeSnapshotContentList get error %s\n", logPrefix, err)
-		return err
+		return errors.Join(switchErr, err)
+	}
+	err = migrateVSContents(ctx, cl, vsContentList, switched, migratedLabelKey, logPrefix)
+	if err != nil {
+		fmt.Printf("[%s]: VolumeSnapshotContent migration error %s\n", logPrefix, err)
+		return errors.Join(switchErr, err)
 	}
 
-	cephClusterConnectionList := &v1alpha1.CephClusterConnectionList{}
-	err = cl.List(ctx, cephClusterConnectionList)
+	for _, vsClass := range switched {
+		if vsClass.Labels[migratedLabelKey] != LabelValueInProgress {
+			continue
+		}
+		newVSClass := vsClass.DeepCopy()
+		newVSClass.Labels[migratedLabelKey] = LabelValueTrue
+		err = UpdateVolumeSnapshotClassIfNeeded(ctx, cl, vsClass, newVSClass, logPrefix)
+		if err != nil {
+			fmt.Printf("[%s]: VolumeSnapshotClass %s update error %s\n", logPrefix, vsClass.Name, err)
+			return errors.Join(switchErr, err)
+		}
+		fmt.Printf("[%s]: VolumeSnapshotClass %s and VolumeSnapshotContent for it migrated\n", logPrefix, vsClass.Name)
+	}
+
+	return switchErr
+}
+
+// switchVSClasses moves the classes to the secrets of their connections and
+// leaves the result in vsClassList.
+func switchVSClasses(ctx context.Context, cl client.Client, vsClassList *snapv1.VolumeSnapshotClassList, migratedLabelKey, oldSecretPrefix, newSecretPrefix, logPrefix string) error {
+	pending := 0
+	for i := range vsClassList.Items {
+		if vsClassNeedsMigration(&vsClassList.Items[i], migratedLabelKey, newSecretPrefix) {
+			pending++
+		}
+	}
+	if pending == 0 {
+		fmt.Printf("[%s]: No VolumeSnapshotClasses to migrate\n", logPrefix)
+		return nil
+	}
+
+	clusterConnections, err := ListClusterConnections(ctx, cl)
+	if errors.Is(err, ErrConversionUnavailable) {
+		// Only Helm can bring the webhook back. The scheduled hook migrates the
+		// classes then.
+		fmt.Printf("[%s]: WARNING: %d VolumeSnapshotClasses are not migrated yet, it will be retried: %s\n", logPrefix, pending, err)
+		return nil
+	}
 	if err != nil {
 		fmt.Printf("[%s]: CephClusterConnectionList get error %s\n", logPrefix, err)
 		return err
 	}
 
-	for _, vsClass := range vsClassList.Items {
-		if !slices.Contains(AllowedProvisioners, vsClass.Driver) {
-			fmt.Printf("[%s]: VolumeSnapshotClass %s has not allowed driver %s. Skipping\n", logPrefix, vsClass.Name, vsClass.Driver)
+	for i := range vsClassList.Items {
+		vsClass := &vsClassList.Items[i]
+		if !vsClassNeedsMigration(vsClass, migratedLabelKey, newSecretPrefix) {
 			continue
 		}
 
-		if vsClass.Labels[migratedLabelKey] == LabelValueTrue {
-			fmt.Printf("[%s]: VolumeSnapshotClass %s already migrated. Skipping\n", logPrefix, vsClass.Name)
-			continue
-		}
-
-		fmt.Printf("[%s]: Migrating VolumeSnapshotClass %s\n", logPrefix, vsClass.Name)
 		oldSecretName := vsClass.Parameters[CSISnapshotterSecretNameKey]
-		fmt.Printf("[%s]: Finding new secret name for VolumeSnapshotClass %s by old secret name %s and old prefix %s\n", logPrefix, vsClass.Name, oldSecretName, oldSecretPrefix)
-		clusterConnectionName := getClusterConnectionNameByOldSecretName(oldSecretName, oldSecretPrefix, cephClusterConnectionList.Items)
+		clusterID := vsClass.Parameters[VSClassParametersClusterIDKey]
+		clusterConnectionName := getClusterConnectionNameByOldSecretName(oldSecretName, oldSecretPrefix, clusterConnections)
 		if clusterConnectionName == "" {
-			clusterID := vsClass.Parameters[VSClassParametersClusterIDKey]
-			fmt.Printf("[%s]: cannot find CephClusterConnection by secretName %s. Trying to find by clusterID %s\n", logPrefix, oldSecretName, clusterID)
-			clusterConnectionName = getClusterConnectionNameByClusterID(clusterID, cephClusterConnectionList.Items)
-			if clusterConnectionName == "" {
-				fmt.Printf("[%s]: cannot find CephClusterConnection by clusterID %s. Labeling VolumeSnapshotClass %s with %s=%s and skipping\n", logPrefix, clusterID, vsClass.Name, migratedLabelKey, LabelValueFalse)
-
-				newVSClass := vsClass.DeepCopy()
-				if newVSClass.Labels == nil {
-					newVSClass.Labels = map[string]string{}
-				}
-				newVSClass.Labels[migratedLabelKey] = LabelValueFalse
-				err = UpdateVolumeSnapshotClassIfNeeded(ctx, cl, &vsClass, newVSClass, logPrefix)
-				if err != nil {
-					fmt.Printf("[%s]: VolumeSnapshotClass %s update error %s\n", logPrefix, vsClass.Name, err)
-					return err
-				}
-				continue
-			}
+			clusterConnectionName = getClusterConnectionNameByClusterID(clusterID, clusterConnections)
 		}
-
-		newSecretName := newSecretPrefix + clusterConnectionName
-		fmt.Printf("[%s]: New secret name for VolumeSnapshotClass %s is %s\n", logPrefix, vsClass.Name, newSecretName)
 
 		newVSClass := vsClass.DeepCopy()
-		newVSClass.Parameters[CSISnapshotterSecretNameKey] = newSecretName
-		newVSClass.Parameters[CSISnapshotterSecretNamespaceKey] = ModuleNamespace
 		if newVSClass.Labels == nil {
 			newVSClass.Labels = map[string]string{}
 		}
-		newVSClass.Labels[migratedLabelKey] = LabelValueTrue
+		if clusterConnectionName == "" {
+			fmt.Printf("[%s]: cannot find CephClusterConnection for VolumeSnapshotClass %s by secret %s and clusterID %s. Labeling it with %s=%s and skipping\n", logPrefix, vsClass.Name, oldSecretName, clusterID, migratedLabelKey, LabelValueFalse)
+			newVSClass.Labels[migratedLabelKey] = LabelValueFalse
+		} else {
+			newSecretName := newSecretPrefix + clusterConnectionName
+			fmt.Printf("[%s]: New secret name for VolumeSnapshotClass %s is %s\n", logPrefix, vsClass.Name, newSecretName)
+			newVSClass.Labels[migratedLabelKey] = LabelValueInProgress
+			if newVSClass.Parameters == nil {
+				newVSClass.Parameters = map[string]string{}
+			}
+			newVSClass.Parameters[CSISnapshotterSecretNameKey] = newSecretName
+			newVSClass.Parameters[CSISnapshotterSecretNamespaceKey] = ModuleNamespace
+		}
 
-		err = UpdateVolumeSnapshotClassIfNeeded(ctx, cl, &vsClass, newVSClass, logPrefix)
+		err = UpdateVolumeSnapshotClassIfNeeded(ctx, cl, vsClass, newVSClass, logPrefix)
 		if err != nil {
 			fmt.Printf("[%s]: VolumeSnapshotClass %s update error %s\n", logPrefix, vsClass.Name, err)
 			return err
 		}
-
-		fmt.Printf("[%s]: VolumeSnapshotClass %s migrated. Processing VolumeSnapshotContent\n", logPrefix, vsClass.Name)
-		err = MigrateVSContentsToNewSecret(ctx, cl, vsContentList, vsClass.Name, newSecretName, migratedLabelKey, logPrefix)
-		if err != nil {
-			fmt.Printf("[%s]: MigrateVSContentsToNewSecret error %s\n", logPrefix, err)
-			return err
-		}
-
-		fmt.Printf("[%s]: VolumeSnapshotClass %s and VolumeSnapshotContent for it migrated\n", logPrefix, vsClass.Name)
+		vsClassList.Items[i] = *newVSClass
 	}
 
 	return nil
 }
 
-func getClusterConnectionNameByClusterID(clusterID string, cephClusterConnectionList []v1alpha1.CephClusterConnection) string {
+// vsClassNeedsMigration leaves out the classes the controller has made: they use
+// a secret of this module from the start. Looking their connection up by
+// clusterID could pick another connection to the same Ceph cluster.
+func vsClassNeedsMigration(vsClass *snapv1.VolumeSnapshotClass, migratedLabelKey, newSecretPrefix string) bool {
+	usesModuleSecret := vsClass.Parameters[CSISnapshotterSecretNamespaceKey] == ModuleNamespace &&
+		strings.HasPrefix(vsClass.Parameters[CSISnapshotterSecretNameKey], newSecretPrefix)
+	return slices.Contains(AllowedProvisioners, vsClass.Driver) &&
+		vsClass.Labels[migratedLabelKey] != LabelValueTrue && !usesModuleSecret
+}
+
+func getClusterConnectionNameByClusterID(clusterID string, clusterConnections []ClusterConnection) string {
 	if clusterID == "" {
 		return ""
 	}
 
-	for _, cephClusterConnection := range cephClusterConnectionList {
-		if cephClusterConnection.Spec.ClusterID == clusterID {
+	for _, cephClusterConnection := range clusterConnections {
+		if cephClusterConnection.ClusterID == clusterID {
 			return cephClusterConnection.Name
 		}
 	}
@@ -230,7 +283,7 @@ func getClusterConnectionNameByClusterID(clusterID string, cephClusterConnection
 	return ""
 }
 
-func getClusterConnectionNameByOldSecretName(secretName, secretPrefix string, cephClusterConnectionList []v1alpha1.CephClusterConnection) string {
+func getClusterConnectionNameByOldSecretName(secretName, secretPrefix string, clusterConnections []ClusterConnection) string {
 	if secretName == "" {
 		return ""
 	}
@@ -240,37 +293,13 @@ func getClusterConnectionNameByOldSecretName(secretName, secretPrefix string, ce
 		return ""
 	}
 
-	for _, cephClusterConnection := range cephClusterConnectionList {
+	for _, cephClusterConnection := range clusterConnections {
 		if cephClusterConnection.Name == cephClusterConnectionName {
 			return cephClusterConnection.Name
 		}
 	}
 
 	return ""
-}
-
-func GetClusterConnectionByName(clusterConnectionList *v1alpha1.CephClusterConnectionList, clusterConnectionName, logPrefix string) *v1alpha1.CephClusterConnection {
-	for _, clusterConnection := range clusterConnectionList.Items {
-		if clusterConnection.Name == clusterConnectionName {
-			fmt.Printf("[%s]: Found CephClusterConnection %s\n", logPrefix, clusterConnectionName)
-			return &clusterConnection
-		}
-	}
-
-	fmt.Printf("[%s]: CephClusterConnection %s not found\n", logPrefix, clusterConnectionName)
-	return nil
-}
-
-func GetCephStorageClassByName(scList *v1alpha1.CephStorageClassList, cephStorageClassName, logPrefix string) *v1alpha1.CephStorageClass {
-	for _, sc := range scList.Items {
-		if sc.Name == cephStorageClassName {
-			fmt.Printf("[%s]: Found CephStorageClass %s\n", logPrefix, cephStorageClassName)
-			return &sc
-		}
-	}
-
-	fmt.Printf("[%s]: CephStorageClass %s not found\n", logPrefix, cephStorageClassName)
-	return nil
 }
 
 func UpdateVolumeSnapshotClassIfNeeded(ctx context.Context, cl client.Client, oldVSClass, newVSClass *snapv1.VolumeSnapshotClass, logPrefix string) error {
@@ -289,44 +318,37 @@ func UpdateVolumeSnapshotClassIfNeeded(ctx context.Context, cl client.Client, ol
 	return nil
 }
 
-func MigrateVSContentsToNewSecret(ctx context.Context, cl client.Client, vsContentList *snapv1.VolumeSnapshotContentList, vsClassName, newSecretName, migratedLabelKey, logPrefix string) error {
-	for _, vsContent := range vsContentList.Items {
-		fmt.Printf("[%s]: Processing VolumeSnapshotContent %s\n", logPrefix, vsContent.Name)
-		if !slices.Contains(AllowedProvisioners, vsContent.Spec.Driver) {
-			fmt.Printf("[%s]: VolumeSnapshotContent %s has not allowed driver %s (allowed: %v). Skipping\n", logPrefix, vsContent.Name, vsContent.Spec.Driver, AllowedProvisioners)
+// migrateVSContents moves the contents of the classes to the secrets the classes
+// use. A content that has the label was moved once and is not touched again.
+func migrateVSContents(ctx context.Context, cl client.Client, vsContentList *snapv1.VolumeSnapshotContentList, classes map[string]*snapv1.VolumeSnapshotClass, migratedLabelKey, logPrefix string) error {
+	for i := range vsContentList.Items {
+		vsContent := &vsContentList.Items[i]
+		if !slices.Contains(AllowedProvisioners, vsContent.Spec.Driver) || vsContent.Spec.VolumeSnapshotClassName == nil {
+			continue
+		}
+		vsClass := classes[*vsContent.Spec.VolumeSnapshotClassName]
+		if vsClass == nil || vsContent.Labels[migratedLabelKey] == LabelValueTrue {
+			continue
+		}
+		// A secret of this module is not a leftover of the ceph-csi module, even
+		// when an administrator has pointed the class at another one since.
+		if vsContent.Annotations[VSCAnnotationDeletionSecretNamespace] == ModuleNamespace {
 			continue
 		}
 
-		if vsContent.Spec.VolumeSnapshotClassName == nil {
-			fmt.Printf("[%s]: VolumeSnapshotContent %s doesn't have VolumeSnapshotClassName. Skipping\n", logPrefix, vsContent.Name)
-			continue
+		newVSContent := vsContent.DeepCopy()
+		if newVSContent.Labels == nil {
+			newVSContent.Labels = map[string]string{}
 		}
-
-		if *vsContent.Spec.VolumeSnapshotClassName != vsClassName {
-			fmt.Printf("[%s]: VolumeSnapshotContent %s has different VolumeSnapshotClassName %s (expected: %s). Skipping\n", logPrefix, vsContent.Name, *vsContent.Spec.VolumeSnapshotClassName, vsClassName)
-			continue
+		newVSContent.Labels[migratedLabelKey] = LabelValueTrue
+		if newVSContent.Annotations == nil {
+			newVSContent.Annotations = map[string]string{}
 		}
+		newVSContent.Annotations[VSCAnnotationDeletionSecretName] = vsClass.Parameters[CSISnapshotterSecretNameKey]
+		newVSContent.Annotations[VSCAnnotationDeletionSecretNamespace] = vsClass.Parameters[CSISnapshotterSecretNamespaceKey]
 
-		if vsContent.Labels[migratedLabelKey] == LabelValueTrue {
-			fmt.Printf("[%s]: VolumeSnapshotContent %s already migrated. Skipping\n", logPrefix, vsContent.Name)
-			continue
-		}
-
-		newVolumeSnapshotContent := vsContent.DeepCopy()
-		if newVolumeSnapshotContent.Labels == nil {
-			newVolumeSnapshotContent.Labels = make(map[string]string)
-		}
-		newVolumeSnapshotContent.Labels[migratedLabelKey] = LabelValueTrue
-
-		if newVolumeSnapshotContent.Annotations == nil {
-			newVolumeSnapshotContent.Annotations = make(map[string]string)
-		}
-		newVolumeSnapshotContent.Annotations[VSCAnnotationDeletionSecretName] = newSecretName
-		newVolumeSnapshotContent.Annotations[VSCAnnotationDeletionSecretNamespace] = ModuleNamespace
-
-		err := UpdateVolumeSnapshotContentIfNeeded(ctx, cl, &vsContent, newVolumeSnapshotContent, logPrefix)
+		err := UpdateVolumeSnapshotContentIfNeeded(ctx, cl, vsContent, newVSContent, logPrefix)
 		if err != nil {
-			fmt.Printf("[%s]: updateVolumeSnapshotContentIfNeeded error %s\n", logPrefix, err.Error())
 			return err
 		}
 		fmt.Printf("[%s]: VolumeSnapshotContent %s migrated\n", logPrefix, vsContent.Name)
@@ -514,6 +536,17 @@ func sanitizeObject(obj runtime.Object) error {
 	metaObj.SetFinalizers(nil)
 
 	return nil
+}
+
+// HasPVsToMigrate tells whether MigratePVsToNewSecret would change a PV of the class.
+func HasPVsToMigrate(pvList *v1.PersistentVolumeList, scName, newSecretName string) bool {
+	return slices.ContainsFunc(pvList.Items, func(pv v1.PersistentVolume) bool {
+		if pv.Spec.CSI == nil || !slices.Contains(AllowedProvisioners, pv.Spec.CSI.Driver) || pv.Spec.StorageClassName != scName {
+			return false
+		}
+		recreate, update := pvNeedsMigration(&pv, newSecretName)
+		return recreate || update
+	})
 }
 
 func MigratePVsToNewSecret(ctx context.Context, cl client.Client, pvList *v1.PersistentVolumeList, backupTime time.Time, scName, newSecretName, backupSourceName, logPrefix string) error {

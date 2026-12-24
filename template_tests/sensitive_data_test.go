@@ -91,6 +91,20 @@ func TestControllerGetsUnmaskedWriteResponses(t *testing.T) {
 	}
 }
 
+// The storage rewrite patches the metadata of every object. Without the verb the
+// objects stay in v1alpha1 and the module cannot be disabled. The access to the
+// CRDs, where the rewrite records its checkpoint, is in TestConversionWebhook.
+func TestControllerCanRewriteStorage(t *testing.T) {
+	for _, version := range deckhouseVersions {
+		t.Run(version, func(t *testing.T) {
+			role := find(t, render(t, version), "ClusterRole", "d8:csi-ceph:controller")
+			for _, resource := range []string{"cephclusterconnections", "cephstorageclasses"} {
+				assertVerbs(t, role, resource, []string{"get", "list", "patch"})
+			}
+		})
+	}
+}
+
 func TestAdminKubeconfigReadsSensitiveFields(t *testing.T) {
 	for _, version := range deckhouseVersions {
 		t.Run(version, func(t *testing.T) {

@@ -21,26 +21,33 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
+	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	extclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/sds-common-lib/conversion"
 	"github.com/deckhouse/sds-common-lib/crdtest"
 	"github.com/deckhouse/sds-common-lib/modulehooks"
@@ -139,20 +146,16 @@ var storedObjects = []storedObject{
 
 func status(extra string) string { return strings.Replace(readyStatus, "%s", extra, 1) }
 
-func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
-	env, err := crdtest.Start(crdtest.Options{CRDPaths: []string{"../../../../crds"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := env.Stop(); err != nil {
-			t.Error(err)
-		}
-	})
+// The transition release stored the objects in v1alpha1, some of them before
+// the schema had its validation. This release stores v1alpha2 and rewrites them.
+func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
+	m := startMigrationEnv(t)
 	ctx := t.Context()
-	api := dynamic.NewForConfigOrDie(env.Config)
-	old := func(resource string) dynamic.ResourceInterface { return api.Resource(gvr(oldVersion, resource)) }
-	current := func(resource string) dynamic.ResourceInterface { return api.Resource(gvr(newVersion, resource)) }
+	api := m.api
+	old := func(resource string) dynamic.ResourceInterface { return m.resource(oldVersion, resource) }
+	current := func(resource string) dynamic.ResourceInterface { return m.resource(newVersion, resource) }
+	m.useLegacyStorage(t, classes)
+	m.useLegacyStorage(t, connections)
 
 	created := map[string]*unstructured.Unstructured{}
 	store := func(lax bool) {
@@ -176,17 +179,18 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 	store(true)
 	restore()
 
-	server := httptest.NewTLSServer(routes())
-	t.Cleanup(server.Close)
-	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	for _, resource := range []string{classes, connections} {
-		enableConversion(t, api, resource, server.URL+conversion.Path, ca)
+		m.enableConversion(t, resource)
 	}
-	installConversionPolicy(t, kubernetes.NewForConfigOrDie(env.Config))
+	installConversionPolicy(t, m.core)
 	waitFor(t, "the admission policy", func() bool {
 		_, err := current(classes).Patch(ctx, "rbd-canonical", types.MergePatchType, annotationPatch(legacyRBD, "{}"), metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}})
 		return apierrors.IsForbidden(err)
 	})
+
+	for _, resource := range []string{classes, connections} {
+		m.moveToV1alpha2(t, resource)
+	}
 
 	t.Run("LIST returns every object in both versions", func(t *testing.T) {
 		for _, resource := range []string{classes, connections} {
@@ -386,7 +390,8 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 			{
 				"new-rbd", `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"p"}`,
 				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","defaultFSType":"ext4"}}`,
-				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"p","fsType":"ext4"}`,
+				// The default shows once the controller has written the class.
+				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"p"}`,
 			},
 			{
 				"new-cephfs", `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`,
@@ -404,8 +409,16 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 			if diff := cmp.Diff(jsonMap(t, tt.read), got.Object["spec"]); diff != "" {
 				t.Errorf("%s in v1alpha2 (-want +got):\n%s", tt.name, diff)
 			}
+			patch(t, old(classes), tt.name, `{"metadata":{"labels":{"written":"v1alpha1"}}}`)
+			written := get(t, current(classes), tt.name)
+			if written.GetGeneration() != got.GetGeneration() {
+				t.Errorf("%s: a write through v1alpha1 changed the generation", tt.name)
+			}
+			if fs, _, _ := unstructured.NestedString(written.Object, "spec", "fsType"); tt.name == "new-rbd" && fs != "ext4" {
+				t.Errorf("%s: fsType %q after a write through v1alpha1", tt.name, fs)
+			}
 			obj := object(t, newVersion, classes, tt.name, tt.spec)
-			obj.SetResourceVersion(got.GetResourceVersion())
+			obj.SetResourceVersion(written.GetResourceVersion())
 			if _, err := current(classes).Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
 				t.Errorf("%s: replace with the same manifest: %v", tt.name, err)
 			}
@@ -461,6 +474,9 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 			if got["phase"] != "Failed" || got["reason"] != "broken" {
 				t.Errorf("%s: phase=%v reason=%v, want them to follow Ready", name, got["phase"], got["reason"])
 			}
+			// The annotation is stored with the object: a write through v1alpha2
+			// leaves it, without effect, and the next one through v1alpha1 drops it.
+			patch(t, old(resource), name, `{"metadata":{"labels":{"written":"v1alpha1"}}}`)
 			if annotation, present := get(t, current(resource), name).GetAnnotations()[legacyStatus]; present {
 				t.Errorf("%s: the replaced status is still preserved: %s", name, annotation)
 			}
@@ -481,43 +497,31 @@ func TestV1alpha2ServedNextToStoredV1alpha1(t *testing.T) {
 		}
 	})
 
-	t.Run("only v1alpha1 is stored", func(t *testing.T) {
-		for _, resource := range []string{classes, connections} {
-			crd := get(t, api.Resource(crdGVR), resource+".storage.deckhouse.io")
-			versions, _, _ := unstructured.NestedStringSlice(crd.Object, "status", "storedVersions")
-			if !slices.Equal(versions, []string{oldVersion}) {
-				t.Errorf("%s: storedVersions=%v", resource, versions)
-			}
+	// The module is off: its webhook is gone, the CRDs still name it. Most
+	// objects below were last written through v1alpha1.
+	t.Run("v1alpha2 works without the webhook", func(t *testing.T) {
+		m.offline.Store(true)
+		if _, err := old(classes).Get(ctx, "rbd-elastic", metav1.GetOptions{}); err == nil || apierrors.IsNotFound(err) {
+			t.Fatalf("v1alpha1 is readable without conversion: %v", err)
 		}
-	})
-
-	// The module is off: its webhook is gone, the CRDs still name it. Every
-	// object below was last written through v1alpha2 at least once, so its
-	// managedFields name that version.
-	t.Run("v1alpha1 works without the webhook", func(t *testing.T) {
-		server.Close()
-		waitFor(t, "v1alpha2 to fail", func() bool {
-			_, err := current(classes).Get(ctx, "rbd-elastic", metav1.GetOptions{})
-			return err != nil && !apierrors.IsNotFound(err)
-		})
-		if _, err := old(classes).Create(ctx, object(t, oldVersion, classes, "webhook-down", storedObjects[0].spec), metav1.CreateOptions{}); err != nil {
+		if _, err := current(classes).Create(ctx, object(t, newVersion, classes, "webhook-down", storedObjects[0].want), metav1.CreateOptions{}); err != nil {
 			t.Errorf("create: %v", err)
 		}
 		cleanup := modulehooks.DeleteOptions{Namespace: webhookNamespace, Finalizers: []string{finalizers[classes], finalizers[connections]}}
 		for _, kind := range []string{kinds[connections], kinds[classes]} {
-			cleanup.CustomResources = append(cleanup.CustomResources, modulehooks.CustomResource{Group: "storage.deckhouse.io", Version: oldVersion, Kind: kind})
+			cleanup.CustomResources = append(cleanup.CustomResources, modulehooks.CustomResource{Group: "storage.deckhouse.io", Version: newVersion, Kind: kind})
 		}
-		if err := modulehooks.RemoveOnDelete(ctx, env.Client, cleanup); err != nil {
+		if err := modulehooks.RemoveOnDelete(ctx, m.client, cleanup); err != nil {
 			t.Fatalf("remove finalizers: %v", err)
 		}
 		for _, o := range storedObjects {
-			if left := get(t, old(o.resource), o.name).GetFinalizers(); len(left) != 0 {
+			if left := get(t, current(o.resource), o.name).GetFinalizers(); len(left) != 0 {
 				t.Errorf("%s: finalizers %v are left", o.name, left)
 			}
-			if err := old(o.resource).Delete(ctx, o.name, metav1.DeleteOptions{}); err != nil {
+			if err := current(o.resource).Delete(ctx, o.name, metav1.DeleteOptions{}); err != nil {
 				t.Errorf("delete %s: %v", o.name, err)
 			}
-			if _, err := old(o.resource).Get(ctx, o.name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			if _, err := current(o.resource).Get(ctx, o.name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 				t.Errorf("get %s after the deletion: %v", o.name, err)
 			}
 		}
@@ -655,27 +659,192 @@ func dropClassValidation(t *testing.T, api dynamic.Interface) func() {
 	}
 }
 
-func enableConversion(t *testing.T, api dynamic.Interface, resource, url string, ca []byte) {
+type migrationEnv struct {
+	client      client.Client
+	core        kubernetes.Interface
+	api         dynamic.Interface
+	crds        extclient.CustomResourceDefinitionInterface
+	url         string
+	ca          []byte
+	offline     *atomic.Bool
+	conversions *atomic.Uint64
+}
+
+func startMigrationEnv(t *testing.T) *migrationEnv {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"spec": map[string]any{"conversion": map[string]any{
-		"strategy": "Webhook",
-		"webhook": map[string]any{
-			"conversionReviewVersions": []string{"v1"},
-			"clientConfig":             map[string]any{"url": url, "caBundle": ca},
-		},
-	}}})
+	env, err := crdtest.Start(crdtest.Options{CRDPaths: []string{"../../../../crds"}, AddToScheme: []func(*runtime.Scheme) error{v1alpha1.AddToScheme}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	patch(t, api.Resource(crdGVR), resource+".storage.deckhouse.io", string(body))
-	waitFor(t, "the conversion of "+resource, func() bool {
-		list, err := api.Resource(gvr(newVersion, resource)).List(t.Context(), metav1.ListOptions{})
+	t.Cleanup(func() {
+		if err := env.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	var offline atomic.Bool
+	var conversions atomic.Uint64
+	handler := routes()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			http.Error(w, "conversion unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		conversions.Add(1)
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return &migrationEnv{
+		client: env.Client, core: kubernetes.NewForConfigOrDie(env.Config), api: dynamic.NewForConfigOrDie(env.Config),
+		crds:    extclient.NewForConfigOrDie(env.Config).CustomResourceDefinitions(),
+		url:     server.URL + conversion.Path,
+		ca:      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}),
+		offline: &offline, conversions: &conversions,
+	}
+}
+
+func (m *migrationEnv) resource(version, resource string) dynamic.ResourceInterface {
+	return m.api.Resource(gvr(version, resource))
+}
+
+// useLegacyStorage puts an empty CRD into the state the transition release
+// installs it in.
+func (m *migrationEnv) useLegacyStorage(t *testing.T, resource string) {
+	t.Helper()
+	crd := m.setStorage(t, resource, oldVersion)
+	if !slices.Contains(crd.Status.StoredVersions, newVersion) {
+		t.Fatalf("%s: crds/ does not store v1alpha2: %v", resource, crd.Status.StoredVersions)
+	}
+	crd.Status.StoredVersions = []string{oldVersion}
+	if _, err := m.crds.UpdateStatus(t.Context(), crd, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Without conversion the encoder shows only in what a v1alpha1 object
+	// loses, and a new connection loses nothing: probe a deprecated status.
+	probe := object(t, oldVersion, resource, "legacy-storage-probe", probeSpecs[resource])
+	waitFor(t, "v1alpha1 storage of "+resource, func() bool {
+		client := m.resource(oldVersion, resource)
+		if _, err := client.Create(t.Context(), probe, metav1.CreateOptions{}); err != nil {
+			return false
+		}
+		_, patchErr := client.Patch(t.Context(), probe.GetName(), types.MergePatchType, []byte(`{"status":`+oldStatus+`}`), metav1.PatchOptions{}, "status")
+		got, getErr := client.Get(t.Context(), probe.GetName(), metav1.GetOptions{})
+		if err := client.Delete(t.Context(), probe.GetName(), metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if patchErr != nil || getErr != nil {
+			return false
+		}
+		phase, _, _ := unstructured.NestedString(got.Object, "status", "phase")
+		return phase != ""
+	})
+}
+
+func (m *migrationEnv) enableConversion(t *testing.T, resource string) {
+	t.Helper()
+	m.updateCRD(t, resource, func(crd *extv1.CustomResourceDefinition) {
+		crd.Spec.Conversion = &extv1.CustomResourceConversion{Strategy: extv1.WebhookConverter, Webhook: &extv1.WebhookConversion{
+			ClientConfig: &extv1.WebhookClientConfig{URL: &m.url, CABundle: m.ca}, ConversionReviewVersions: []string{"v1"},
+		}}
+	})
+	m.waitEncoder(t, resource)
+}
+
+// moveToV1alpha2 makes v1alpha2 the storage version, as crds/ does, and
+// rewrites the objects the way the controller does.
+func (m *migrationEnv) moveToV1alpha2(t *testing.T, resource string) {
+	t.Helper()
+	ctx := t.Context()
+	before, err := m.resource(newVersion, resource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crd, err := m.crds.Get(ctx, resource+".storage.deckhouse.io", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if needsRewrite(crd) {
+		t.Fatal("the CRD of the transition release must not trigger a rewrite")
+	}
+	crd = m.setStorage(t, resource, newVersion)
+	if !needsRewrite(crd) || !slices.Equal(crd.Status.StoredVersions, []string{oldVersion, newVersion}) {
+		t.Fatalf("storage change must trigger a rewrite, storedVersions %v", crd.Status.StoredVersions)
+	}
+	m.waitEncoder(t, resource)
+
+	migration := migrator{crds: m.crds, objects: m.api}
+	m.offline.Store(true)
+	defer m.offline.Store(false)
+	if err := migration.rewrite(ctx, crd); err == nil {
+		t.Fatal("rewrite unexpectedly succeeded without conversion")
+	}
+	m.offline.Store(false)
+	if err := migration.rewrite(ctx, crd); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without the webhook only what etcd holds in v1alpha2 can be read.
+	m.offline.Store(true)
+	list, err := m.resource(newVersion, resource).List(ctx, metav1.ListOptions{})
+	if err != nil || len(list.Items) != len(before.Items) {
+		t.Fatalf("listing %s in v1alpha2 with conversion offline: %v", resource, err)
+	}
+	for i := range before.Items {
+		requireUnchanged(t, &before.Items[i], get(t, m.resource(newVersion, resource), before.Items[i].GetName()))
+		if _, err := m.resource(oldVersion, resource).Get(ctx, before.Items[i].GetName(), metav1.GetOptions{}); err == nil {
+			t.Fatal("legacy API unexpectedly readable with conversion offline")
+		}
+	}
+}
+
+func (m *migrationEnv) setStorage(t *testing.T, resource, version string) *extv1.CustomResourceDefinition {
+	t.Helper()
+	return m.updateCRD(t, resource, func(crd *extv1.CustomResourceDefinition) {
+		for i := range crd.Spec.Versions {
+			crd.Spec.Versions[i].Storage = crd.Spec.Versions[i].Name == version
+		}
+	})
+}
+
+func (m *migrationEnv) updateCRD(t *testing.T, resource string, change func(*extv1.CustomResourceDefinition)) *extv1.CustomResourceDefinition {
+	t.Helper()
+	var updated *extv1.CustomResourceDefinition
+	waitFor(t, "the CRD update", func() bool {
+		crd, err := m.crds.Get(t.Context(), resource+".storage.deckhouse.io", metav1.GetOptions{})
 		if err != nil {
 			return false
 		}
-		return slices.ContainsFunc(list.Items, func(obj unstructured.Unstructured) bool {
-			return obj.GetAnnotations()[legacyStatus] != ""
-		})
+		change(crd)
+		updated, err = m.crds.Update(t.Context(), crd, metav1.UpdateOptions{})
+		return err == nil
+	})
+	return updated
+}
+
+var probeSpecs = map[string]string{
+	classes:     `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`,
+	connections: `{"clusterID":"id","monitors":["10.0.0.1:6789"],"userID":"admin","userKey":"` + testUserKey + `"}`,
+}
+
+// waitEncoder waits until kube-apiserver uses the storage version of the CRD:
+// it then converts what is written in the other version, and only that.
+func (m *migrationEnv) waitEncoder(t *testing.T, resource string) {
+	t.Helper()
+	crd, err := m.crds.Get(t.Context(), resource+".storage.deckhouse.io", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the storage encoder of "+resource, func() bool {
+		for _, version := range crd.Spec.Versions {
+			before := m.conversions.Load()
+			probe := object(t, version.Name, resource, "encoder-probe", probeSpecs[resource])
+			if _, err := m.resource(version.Name, resource).Create(t.Context(), probe, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+				return false
+			}
+			if converted := m.conversions.Load() > before; converted == version.Storage {
+				return false
+			}
+		}
+		return true
 	})
 }
 

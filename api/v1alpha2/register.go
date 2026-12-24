@@ -33,6 +33,9 @@ const (
 	CephStorageClassKind = "CephStorageClass"
 	APIGroup             = "storage.deckhouse.io"
 	APIVersion           = "v1alpha2"
+
+	// StorageRewriteAnnotation records completed rewrite passes for a CRD UID and generation.
+	StorageRewriteAnnotation = "csi-ceph.storage.deckhouse.io/v1alpha2-rewrite"
 )
 
 // SchemeGroupVersion is group version used to register these objects

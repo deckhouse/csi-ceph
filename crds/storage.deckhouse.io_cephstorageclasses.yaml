@@ -334,7 +334,7 @@ spec:
         - spec
         type: object
     served: true
-    storage: true
+    storage: false
     subresources:
       status: {}
   - additionalPrinterColumns:
@@ -586,7 +586,7 @@ spec:
                         Condition type. `Ready` is `True` once the StorageClass and the
                         VolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile
                         pass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the
-                        resource, as `v1alpha1` stores it, sets `clusterConnectionName` or `clusterAuthenticationName`;
+                        resource, as `v1alpha1` shows it, sets `clusterConnectionName` or `clusterAuthenticationName`;
                         the message names them and what to do; it does not affect `Ready`. The condition is absent until the controller has processed the
                         resource for the first time.
                       maxLength: 316
@@ -615,7 +615,7 @@ spec:
         - spec
         type: object
     served: true
-    storage: false
+    storage: true
     subresources:
       status: {}
   conversion:

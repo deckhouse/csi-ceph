@@ -20,14 +20,18 @@ limitations under the License.
 package crdtests
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/csi-ceph/api/v1alpha1"
 	"github.com/deckhouse/sds-common-lib/crdtest"
@@ -39,10 +43,70 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(crdtest.Main(m, crdtest.Options{
-		CRDPaths:    []string{"../../crds"},
+	os.Exit(runLegacySchemaTests(m))
+}
+
+func runLegacySchemaTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "ceph-legacy-crds-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	if err := writeLegacyCRDs(dir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return crdtest.Main(m, crdtest.Options{
+		CRDPaths:    []string{dir},
 		AddToScheme: []func(*runtime.Scheme) error{v1alpha1.AddToScheme},
-	}, func(env *crdtest.Env) { k8sClient, restConfig = env.Client, env.Config }))
+	}, func(env *crdtest.Env) { k8sClient, restConfig = env.Client, env.Config })
+}
+
+// These tests isolate v1alpha1 admission without a conversion webhook.
+// The controller's conversion envtest checks both versions against each other.
+func writeLegacyCRDs(dir string) error {
+	files, err := filepath.Glob("../../crds/storage.deckhouse.io_*.yaml")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		var crd map[string]any
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			return err
+		}
+		versions, _, err := unstructured.NestedSlice(crd, "spec", "versions")
+		if err != nil {
+			return err
+		}
+		var legacy map[string]any
+		for _, rawVersion := range versions {
+			version, _ := rawVersion.(map[string]any)
+			if version["name"] == "v1alpha1" && version["served"] == true {
+				legacy = version
+				break
+			}
+		}
+		if legacy == nil {
+			return fmt.Errorf("%s has no served v1alpha1 version", file)
+		}
+		legacy["storage"] = true
+		if err := unstructured.SetNestedSlice(crd, []any{legacy}, "spec", "versions"); err != nil {
+			return err
+		}
+		raw, err = yaml.Marshal(crd)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(file)), raw, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // objectName turns a subtest name into an object name the apiserver accepts.

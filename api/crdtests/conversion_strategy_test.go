@@ -33,9 +33,9 @@ import (
 )
 
 // The controller configures the conversion only after it starts. Until then the
-// shipped CRDs have to refuse v1alpha2 objects: with the None strategy they
-// would be stored as v1alpha1 without the fields that v1alpha1 does not have.
-func TestV1alpha2IsRefusedBeforeControllerStarts(t *testing.T) {
+// shipped CRDs have to refuse v1alpha1 objects: with the None strategy they
+// would be stored as v1alpha2 without the fields that v1alpha2 does not have.
+func TestV1alpha1IsRefusedBeforeControllerStarts(t *testing.T) {
 	// envtest drops spec.conversion from the CRDs it installs, so the test
 	// creates them itself.
 	env, err := crdtest.Start(crdtest.Options{CRDPaths: []string{t.TempDir()}})
@@ -59,8 +59,8 @@ func TestV1alpha2IsRefusedBeforeControllerStarts(t *testing.T) {
 		{
 			plural:    "cephstorageclasses",
 			kind:      "CephStorageClass",
-			stored:    `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"rbd","defaultFSType":"ext4"}}`,
-			converted: `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"rbd","fsType":"ext4"}`,
+			stored:    `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"rbd","fsType":"ext4"}`,
+			converted: `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"rbd","defaultFSType":"ext4"}}`,
 		},
 	} {
 		t.Run(tt.kind, func(t *testing.T) {
@@ -99,16 +99,16 @@ func TestV1alpha2IsRefusedBeforeControllerStarts(t *testing.T) {
 				}
 			}
 
-			err = env.Client.Create(ctx, object("v1alpha2", "converted", tt.converted))
-			if err == nil || !strings.Contains(err.Error(), "conversion webhook for storage.deckhouse.io/v1alpha2") {
-				t.Errorf("create in v1alpha2: got %v, want a conversion webhook error", err)
+			err = env.Client.Create(ctx, object("v1alpha1", "converted", tt.converted))
+			if err == nil || !strings.Contains(err.Error(), "conversion webhook for storage.deckhouse.io/v1alpha1") {
+				t.Errorf("create in v1alpha1: got %v, want a conversion webhook error", err)
 			}
-			refused := object("v1alpha1", "converted", "{}")
+			refused := object("v1alpha2", "converted", "{}")
 			if err := env.Client.Get(ctx, client.ObjectKeyFromObject(refused), refused); !apierrors.IsNotFound(err) {
 				t.Errorf("get the refused object: got %v, want NotFound", err)
 			}
-			if err := env.Client.Create(ctx, object("v1alpha1", "stored", tt.stored)); err != nil {
-				t.Errorf("create in v1alpha1: %v", err)
+			if err := env.Client.Create(ctx, object("v1alpha2", "stored", tt.stored)); err != nil {
+				t.Errorf("create in v1alpha2: %v", err)
 			}
 		})
 	}

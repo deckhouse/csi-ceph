@@ -4,24 +4,21 @@ title: "The csi-ceph module: Custom Resources"
 
 `CephClusterConnection` and `CephStorageClass` are available in `storage.deckhouse.io/v1alpha2`. Use it in new manifests. `v1alpha1` keeps working, and existing manifests do not have to be changed.
 
-The objects are still stored as `v1alpha1`, and the module controller converts them. After an update from a release without conversion, until the controller has written its conversion webhook to the CustomResourceDefinitions, the API server accepts `v1alpha2` requests without converting the fields, and an object written in `v1alpha2` silently loses the ones `v1alpha1` does not have. On a new installation such a request fails with a conversion webhook error instead, and nothing is stored. After the module is enabled or updated, wait until the conversion is configured in both CustomResourceDefinitions before using `v1alpha2`:
+The objects are stored as `v1alpha2`, and the module controller converts them for `v1alpha1` clients. Before updating to this version, install the transition release `v0.8.1` and wait until its controller is ready and the conversion is configured in both CustomResourceDefinitions:
 
 ```shell
 until d8 k get crd cephclusterconnections.storage.deckhouse.io cephstorageclasses.storage.deckhouse.io -o json | jq -e 'all(.items[].spec.conversion; .strategy == "Webhook" and ((.webhook.clientConfig.caBundle // "") != ""))' >/dev/null; do sleep 5; done
 ```
 
-The state of the `controller` Deployment does not replace this check: during an update, `rollout status` can still report the previous release as ready. Once the conversion is configured, fields are not lost, but `v1alpha2` requests are served only while a controller replica is ready; otherwise they fail with a conversion webhook error. After the check above, make sure that the controller is ready too:
+The state of the `controller` Deployment does not replace this check: during an update, `rollout status` can still report the previous release as ready. After the check above, make sure that the controller is ready too:
 
 ```shell
 d8 k -n d8-csi-ceph rollout status deployment/controller
 ```
 
-`kubectl` picks `v1alpha2` when the version is not specified. If the conversion is unavailable, for example because the module is disabled, name the stored version explicitly:
+On a new installation, `v1alpha2` can be used at once, and requests in `v1alpha1` fail until the conversion is configured.
 
-```shell
-d8 k get cephclusterconnections.v1alpha1.storage.deckhouse.io
-d8 k get cephstorageclasses.v1alpha1.storage.deckhouse.io
-```
+After the update the controller rewrites the existing objects in `v1alpha2`, and disabling the module waits for the rewrite to finish. `v1alpha1` requests are served only while a controller replica is ready; otherwise they fail with a conversion webhook error. While the conversion is unavailable, including while the module is disabled, only objects already stored in `v1alpha2` can be read, and only through that version. `kubectl` picks it when the version is not specified.
 
 What differs in `v1alpha2`:
 
@@ -66,5 +63,11 @@ d8 k apply --server-side -f class.yaml
 ```
 
 If the first step is needed but skipped, the API server rejects the manifest with `Field 'storageConnectionName' is required` or `Conversion annotations are maintained by the API server`, and the object stays unchanged.
+
+## Rolling back to v0.8.1
+
+The `v0.8.1` release stores objects as `v1alpha1` but does not rewrite those already stored as `v1alpha2`. They stay available while the module is enabled and its conversion webhook works.
+
+Do not disable the module after such a rollback: without the webhook, `v0.8.1` cannot read these objects, does not remove their finalizers and cannot be enabled again. First upgrade again to a release that stores objects as `v1alpha2`: it repeats the rewrite, and disabling the module waits for it. If you cannot upgrade, contact technical support before disabling the module.
 
 <!-- SCHEMA -->

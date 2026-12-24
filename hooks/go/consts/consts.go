@@ -34,15 +34,18 @@ var AllowedProvisioners = []string{
 // VolumeSnapshotClasses created by earlier releases still carry the
 // StorageClass controller finalizer, which only the controller released.
 var CRGVKsForFinalizerRemoval = []CRGVK{
-	{Group: "storage.deckhouse.io", Version: "v1alpha1", Kind: "CephClusterConnection", Namespaced: false},
-	{Group: "storage.deckhouse.io", Version: "v1alpha1", Kind: "CephStorageClass", Namespaced: false},
+	{Group: "storage.deckhouse.io", Kind: "CephClusterConnection", Namespaced: false, CRDName: "cephclusterconnections.storage.deckhouse.io"},
+	{Group: "storage.deckhouse.io", Kind: "CephStorageClass", Namespaced: false, CRDName: "cephstorageclasses.storage.deckhouse.io"},
 	{Group: "storage.deckhouse.io", Version: "v1alpha1", Kind: "CephClusterAuthentication", Namespaced: false},
 	{Group: "snapshot.storage.k8s.io", Version: "v1", Kind: "VolumeSnapshotClass", Namespaced: false},
 }
 
+// CRGVK sets either Version or, for a kind with several versions, CRDName: the
+// hooks then read the storage version from that CRD.
 type CRGVK struct {
 	Group      string
 	Version    string
 	Kind       string
 	Namespaced bool
+	CRDName    string
 }

@@ -31,6 +31,7 @@ const (
 // +k8s:deepcopy-gen=true
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:resource:scope=Cluster,categories=d8-storage;d8-storage-classes
 // +kubebuilder:subresource:status
 // +kubebuilder:metadata:labels={"heritage=deckhouse","module=csi-ceph","backup.deckhouse.io/cluster-config=true"}
@@ -127,7 +128,7 @@ type CephStorageClassStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	// +crd-enricher:unset:items.description
-	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the StorageClass and the\nVolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile\npass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the\nresource, as `v1alpha1` stores it, sets `clusterConnectionName` or `clusterAuthenticationName`;\nthe message names them and what to do; it does not affect `Ready`. The condition is absent until the controller has processed the\nresource for the first time."
+	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the StorageClass and the\nVolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile\npass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the\nresource, as `v1alpha1` shows it, sets `clusterConnectionName` or `clusterAuthenticationName`;\nthe message names them and what to do; it does not affect `Ready`. The condition is absent until the controller has processed the\nresource for the first time."
 	// +crd-enricher:raw:items.properties.status.description=Current status of the condition.
 	// +crd-enricher:raw:items.properties.observedGeneration.description=The value of `metadata.generation` this condition was set against.
 	// +crd-enricher:raw:items.properties.lastTransitionTime.description="Timestamp of the last status transition for this condition. It is not bumped\nwhen only the reason or the message changes."

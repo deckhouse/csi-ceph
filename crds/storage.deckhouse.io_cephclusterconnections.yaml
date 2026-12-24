@@ -188,7 +188,7 @@ spec:
           rule: oldSelf == null || (has(self.spec.cephFS) == has(oldSelf.spec.cephFS)
             && (!has(self.spec.cephFS) || self.spec.cephFS == oldSelf.spec.cephFS))
     served: true
-    storage: true
+    storage: false
     subresources:
       status: {}
   - additionalPrinterColumns:
@@ -346,7 +346,7 @@ spec:
           rule: oldSelf == null || (has(self.spec.cephFS) == has(oldSelf.spec.cephFS)
             && (!has(self.spec.cephFS) || self.spec.cephFS == oldSelf.spec.cephFS))
     served: true
-    storage: false
+    storage: true
     subresources:
       status: {}
   conversion:

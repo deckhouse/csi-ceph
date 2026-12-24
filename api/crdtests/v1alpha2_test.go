@@ -19,12 +19,14 @@ package crdtests
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"testing"
+	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -32,44 +34,13 @@ import (
 	"github.com/deckhouse/sds-common-lib/crdtest"
 )
 
-// v1alpha2Client talks to an apiserver that stores v1alpha2. There is no
-// conversion webhook here: with v1alpha1 stored, the fields that differ would
-// be pruned. The conversion is tested in images/controller/internal/conversion.
+// v1alpha2Client talks to an apiserver with the CRDs as they are shipped. They
+// store v1alpha2, so its requests need no conversion webhook. The conversion is
+// tested in images/controller/internal/conversion.
 func v1alpha2Client(t *testing.T) client.Client {
 	t.Helper()
-	dir := t.TempDir()
-	for _, name := range []string{"storage.deckhouse.io_cephclusterconnections.yaml", "storage.deckhouse.io_cephstorageclasses.yaml"} {
-		raw, err := os.ReadFile(filepath.Join("../../crds", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		crd := map[string]any{}
-		if err := yaml.Unmarshal(raw, &crd); err != nil {
-			t.Fatal(err)
-		}
-		versions, _, err := unstructured.NestedSlice(crd, "spec", "versions")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, v := range versions {
-			version := v.(map[string]any)
-			if stored := version["name"] == "v1alpha1"; version["storage"] != stored {
-				t.Fatalf("%s: %v has storage=%v", name, version["name"], version["storage"])
-			}
-			version["storage"] = version["name"] == "v1alpha2"
-		}
-		if err := unstructured.SetNestedSlice(crd, versions, "spec", "versions"); err != nil {
-			t.Fatal(err)
-		}
-		if raw, err = yaml.Marshal(crd); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	env, err := crdtest.Start(crdtest.Options{
-		CRDPaths:    []string{dir},
+		CRDPaths:    []string{"../../crds"},
 		AddToScheme: []func(*runtime.Scheme) error{v1alpha2.AddToScheme},
 	})
 	if err != nil {
@@ -81,6 +52,41 @@ func v1alpha2Client(t *testing.T) client.Client {
 		}
 	})
 	return env.Client
+}
+
+// useShippedConversion sets spec.conversion of crds/, which envtest removes, and
+// waits until it applies to the objects of the other version.
+func useShippedConversion(t *testing.T, cl client.Client, old *unstructured.Unstructured) {
+	t.Helper()
+	const name = "cephstorageclasses.storage.deckhouse.io"
+	raw, err := os.ReadFile("../../crds/storage.deckhouse.io_cephstorageclasses.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shipped map[string]any
+	if err := yaml.Unmarshal(raw, &shipped); err != nil {
+		t.Fatal(err)
+	}
+	conversion, found, err := unstructured.NestedMap(shipped, "spec", "conversion")
+	if err != nil || !found {
+		t.Fatalf("%s has no spec.conversion: %v", name, err)
+	}
+	crd := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}}
+	if err := cl.Get(t.Context(), client.ObjectKey{Name: name}, crd); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedMap(crd.Object, conversion, "spec", "conversion"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Update(t.Context(), crd); err != nil {
+		t.Fatal(err)
+	}
+	err = wait.PollUntilContextTimeout(t.Context(), 100*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
+		return cl.Create(ctx, old.DeepCopy(), client.DryRunAll) != nil, nil
+	})
+	if err != nil {
+		t.Fatalf("waiting for the conversion: %v", err)
+	}
 }
 
 func rbdClassV1alpha2() *v1alpha2.CephStorageClass {
@@ -99,6 +105,24 @@ func cephFSClassV1alpha2() *v1alpha2.CephStorageClass {
 func TestV1alpha2(t *testing.T) {
 	cl := v1alpha2Client(t)
 	ctx := context.Background()
+
+	// v1alpha1 has fields that v1alpha2 would drop without conversion.
+	t.Run("v1alpha1 is refused until the controller configures the webhook", func(t *testing.T) {
+		old := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "storage.deckhouse.io/v1alpha1", "kind": "CephStorageClass",
+			"metadata": map[string]any{"name": "too-early"},
+			"spec": map[string]any{
+				"clusterConnectionName": "ceph", "reclaimPolicy": "Delete", "type": "RBD", "rbd": map[string]any{"pool": "rbd"},
+			},
+		}}
+		useShippedConversion(t, cl, old)
+		if err := cl.Create(ctx, old); err == nil {
+			t.Fatal("the class was stored without conversion")
+		}
+		if err := cl.Get(ctx, client.ObjectKey{Name: "too-early"}, &v1alpha2.CephStorageClass{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("get the refused class: %v", err)
+		}
+	})
 
 	type class = v1alpha2.CephStorageClass
 	for _, tt := range []struct {
