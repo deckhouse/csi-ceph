@@ -27,12 +27,20 @@ var readDesc = prometheus.NewDesc(
 	nil,
 )
 
+var osdsReachableDesc = prometheus.NewDesc(
+	"csi_ceph_osds_reachable",
+	"1 when an OSD of the RBD pool answered the controller on the last check, 0 when it did not answer in time. Absent when the check could not be made.",
+	[]string{"cephclusterconnection", "pool"},
+	nil,
+)
+
 type Collector struct {
 	Publisher *Publisher
 }
 
 func (c Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- readDesc
+	ch <- osdsReachableDesc
 }
 
 func (c Collector) Collect(ch chan<- prometheus.Metric) {
@@ -42,5 +50,12 @@ func (c Collector) Collect(ch chan<- prometheus.Metric) {
 			value = 1
 		}
 		ch <- prometheus.MustNewConstMetric(readDesc, prometheus.GaugeValue, value, name)
+	}
+	for key, ok := range c.Publisher.osdsReachable() {
+		value := 0.0
+		if ok {
+			value = 1
+		}
+		ch <- prometheus.MustNewConstMetric(osdsReachableDesc, prometheus.GaugeValue, value, key.connection, key.pool)
 	}
 }

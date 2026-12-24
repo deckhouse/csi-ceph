@@ -1,3 +1,7 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+improvements:
+  - "`CephClusterConnection` and `RBD` `CephStorageClass` publish the `OSDsReachable` condition. It is `False` when the monitors answer the module but an OSD of the pool does not; before, such a failure was visible only in the controller log. `Ready` does not depend on it."
+  - "The `D8CsiCephOSDsUnreachable` alert fires when the OSDs of a pool have not answered the module for 10 minutes."

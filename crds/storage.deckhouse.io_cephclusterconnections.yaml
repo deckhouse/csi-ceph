@@ -99,7 +99,8 @@ spec:
             properties:
               conditions:
                 description: 'The latest observations of the resource state. Condition
-                  types: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`.'
+                  types: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`,
+                  `OSDsReachable`.'
                 items:
                   properties:
                     lastTransitionTime:
@@ -144,7 +145,11 @@ spec:
                         deleted it is `False` with `PersistentVolumesExist` or `VolumeSnapshotContentsExist` as long as
                         volumes or snapshots need its Secret. `ClusterConfigConflict` is `True` when some volumes of the
                         connection need another user or subvolume group than the config.json entry of the cluster holds;
-                        it does not affect `Ready`. The condition is absent until the controller has processed the
+                        it does not affect `Ready`. `OSDsReachable` is `True` when an OSD
+                        of every pool of the `RBD` classes of the connection answered the controller on the last read, once
+                        a minute, `False` with the reason `Unreachable` when the monitors answered and an OSD of a pool did
+                        not, and `Unknown` when a pool could not be read for another reason; it does not check the access
+                        from the nodes, does not affect `Ready` and is absent on a connection without `RBD` classes. The condition is absent until the controller has processed the
                         resource for the first time.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
@@ -268,7 +273,8 @@ spec:
             properties:
               conditions:
                 description: 'The latest observations of the resource state. Condition
-                  types: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`.'
+                  types: `ConfigApplied`, `BackendReady`, `Ready`, `ClusterConfigConflict`,
+                  `OSDsReachable`.'
                 items:
                   properties:
                     lastTransitionTime:
@@ -313,7 +319,11 @@ spec:
                         deleted it is `False` with `PersistentVolumesExist` or `VolumeSnapshotContentsExist` as long as
                         volumes or snapshots need its Secret. `ClusterConfigConflict` is `True` when some volumes of the
                         connection need another user or subvolume group than the config.json entry of the cluster holds;
-                        it does not affect `Ready`. The condition is absent until the controller has processed the
+                        it does not affect `Ready`. `OSDsReachable` is `True` when an OSD
+                        of every pool of the `RBD` classes of the connection answered the controller on the last read, once
+                        a minute, `False` with the reason `Unreachable` when the monitors answered and an OSD of a pool did
+                        not, and `Unknown` when a pool could not be read for another reason; it does not check the access
+                        from the nodes, does not affect `Ready` and is absent on a connection without `RBD` classes. The condition is absent until the controller has processed the
                         resource for the first time.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$

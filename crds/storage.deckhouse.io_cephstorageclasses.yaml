@@ -255,7 +255,7 @@ spec:
                 type: object
               conditions:
                 description: 'The latest observations of the resource state. Condition
-                  types: `Ready`, `DeprecatedFieldsInUse`.'
+                  types: `Ready`, `DeprecatedFieldsInUse`, `OSDsReachable`.'
                 items:
                   properties:
                     lastTransitionTime:
@@ -295,7 +295,11 @@ spec:
                         VolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile
                         pass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the spec
                         sets `clusterConnectionName` or `clusterAuthenticationName`, the message names them and what to
-                        do; it does not affect `Ready`. The condition is absent until the controller has processed the
+                        do; it does not affect `Ready`. `OSDsReachable` is `True` when an
+                        OSD of the pool answered the controller on the last read, once a minute, `False` with the reason
+                        `Unreachable` when the monitors answered and the OSD did not, and `Unknown` when the pool could not
+                        be read for another reason; it does not check the access from the nodes, does not affect `Ready` and
+                        is absent on a `CephFS` class. The condition is absent until the controller has processed the
                         resource for the first time.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
@@ -547,7 +551,7 @@ spec:
                 type: object
               conditions:
                 description: 'The latest observations of the resource state. Condition
-                  types: `Ready`, `DeprecatedFieldsInUse`.'
+                  types: `Ready`, `DeprecatedFieldsInUse`, `OSDsReachable`.'
                 items:
                   properties:
                     lastTransitionTime:
@@ -587,7 +591,11 @@ spec:
                         VolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile
                         pass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the
                         resource, as `v1alpha1` shows it, sets `clusterConnectionName` or `clusterAuthenticationName`;
-                        the message names them and what to do; it does not affect `Ready`. The condition is absent until the controller has processed the
+                        the message names them and what to do; it does not affect `Ready`. `OSDsReachable` is `True` when an
+                        OSD of the pool answered the controller on the last read, once a minute, `False` with the reason
+                        `Unreachable` when the monitors answered and the OSD did not, and `Unknown` when the pool could not
+                        be read for another reason; it does not check the access from the nodes, does not affect `Ready` and
+                        is absent on a `CephFS` class. The condition is absent until the controller has processed the
                         resource for the first time.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$

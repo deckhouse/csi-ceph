@@ -1,0 +1,30 @@
+- name: kubernetes.ceph.osd_reachability
+  rules:
+    - alert: D8CsiCephOSDsUnreachable
+      expr: max by (cephclusterconnection, pool) (csi_ceph_osds_reachable) == 0
+      for: 10m
+      labels:
+        severity_level: "4"
+        tier: cluster
+      annotations:
+        plk_markup_format: "markdown"
+        plk_protocol_version: "1"
+        plk_create_group_if_not_exists__csi_ceph_osds_unreachable: "CsiCephOSDsUnreachableGroup,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
+        plk_grouped_by__csi_ceph_osds_unreachable: "CsiCephOSDsUnreachableGroup,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
+        summary: The OSDs of the pool `{{ $labels.pool }}` of the CephClusterConnection `{{ $labels.cephclusterconnection }}` do not answer.
+        description: |
+          The Ceph monitors of the CephClusterConnection `{{ $labels.cephclusterconnection }}` answer the `controller` Pod of the csi-ceph module, but an OSD of the pool `{{ $labels.pool }}` has not answered it for 10 minutes. If the OSDs do not answer the CSI drivers either, PersistentVolumeClaims of this pool stay `Pending` and fail with `DeadlineExceeded`.
+
+          Most often the ports of the OSDs (6800-7568 by default) are closed for the Kubernetes nodes or for the Pod network, or the OSDs are down.
+
+          Troubleshooting steps:
+
+          1. Find the affected classes:
+
+             ```shell
+             d8 k get cephstorageclass -o json | jq -r '.items[] | select(any(.status.conditions[]?; .type == "OSDsReachable" and .status == "False")) | .metadata.name'
+             ```
+
+          2. Check the state of the OSDs and placement groups in the Ceph cluster: `ceph osd tree`, `ceph health detail`.
+
+          3. Check that the OSD ports are open from every Kubernetes node. The commands are in the section "Why are volumes neither created nor mounted while the monitors are reachable?" of the module FAQ.

@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sync"
 
 	"github.com/ceph/go-ceph/rados"
 	"github.com/ceph/go-ceph/rbd"
@@ -38,65 +37,53 @@ type CephPoolReader struct {
 }
 
 func (r CephPoolReader) ReadPools(ctx context.Context, creds cephconn.Credentials, pools []string, measureTrash bool) (map[string]*PoolStats, error) {
-	var (
-		mu    sync.Mutex
-		stats map[string]*PoolStats
-	)
+	reads := &poolReads{}
 	err := r.Conns.Do(ctx, creds, func(conn *rados.Conn) error {
-		out, errs := readPools(ctx, conn, pools, measureTrash)
-		mu.Lock()
-		stats = out
-		mu.Unlock()
-		return errs
+		return readPools(ctx, conn, pools, measureTrash, reads)
 	})
 
-	mu.Lock()
-	defer mu.Unlock()
-	return stats, err
+	return reads.result(ctx, err)
 }
 
-func readPools(ctx context.Context, conn *rados.Conn, pools []string, measureTrash bool) (map[string]*PoolStats, error) {
+func readPools(ctx context.Context, conn *rados.Conn, pools []string, measureTrash bool, reads *poolReads) error {
 	out, info, err := conn.MonCommand([]byte(dfCommand))
 	if err != nil {
-		return nil, fmt.Errorf("unable to run ceph df: %w: %s", err, info)
+		return fmt.Errorf("unable to run ceph df: %w: %s", err, info)
 	}
 	stats, err := parseDF(out, pools)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	var errs []error
 	for _, pool := range pools {
 		if ctx.Err() != nil {
-			errs = append(errs, ctx.Err())
-			delete(stats, pool)
-			continue
+			reads.fail(ctx.Err())
+			break
 		}
 		if stats[pool] == nil {
 			_, err := conn.GetPoolByName(pool)
 			switch {
 			case errors.Is(err, rados.ErrNotFound):
+				reads.add(pool, nil)
 			case err != nil:
-				errs = append(errs, fmt.Errorf("%s: unable to look the pool up: %w", pool, err))
-				delete(stats, pool)
+				reads.fail(fmt.Errorf("%s: unable to look the pool up: %w", pool, err))
 			default:
-				errs = append(errs, fmt.Errorf("%s: the pool exists, but ceph df does not report it yet", pool))
-				delete(stats, pool)
+				reads.fail(fmt.Errorf("%s: the pool exists, but ceph df does not report it yet", pool))
 			}
 			continue
 		}
 		n, held, err := readTrash(ctx, conn, pool, measureTrash)
 		if n < 0 {
-			errs = append(errs, fmt.Errorf("%s: %w", pool, err))
-			delete(stats, pool)
+			reads.fail(fmt.Errorf("%s: %w", pool, err))
 			continue
 		}
 		stats[pool].ImagesInTrash = n
 		stats[pool].HeldByDeleted = held
 		stats[pool].MeasureErr = err
+		reads.add(pool, stats[pool])
 	}
 
-	return stats, errors.Join(errs...)
+	return reads.err()
 }
 
 func readTrash(ctx context.Context, conn *rados.Conn, pool string, measure bool) (int, *int64, error) {
@@ -108,7 +95,7 @@ func readTrash(ctx context.Context, conn *rados.Conn, pool string, measure bool)
 
 	trash, err := rbd.GetTrashList(ioctx)
 	if err != nil {
-		return -1, nil, fmt.Errorf("unable to list the RBD trash: %w", err)
+		return -1, nil, osdError(pool, fmt.Errorf("unable to list the RBD trash: %w", err))
 	}
 	if !measure {
 		return len(trash), nil, nil

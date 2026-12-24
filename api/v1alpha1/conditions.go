@@ -66,6 +66,19 @@ const (
 	ConditionTypeConfigApplied = "ConfigApplied"
 	ConditionTypeBackendReady  = "BackendReady"
 
+	// ConditionTypeOSDsReachable reports whether an OSD of the RBD pool answered
+	// the controller of the module on the last read of the pool, once a minute.
+	// The controller runs in the Pod network, so the condition says nothing about
+	// the access from the nodes, and it does not affect Ready:
+	//
+	//   - True    an OSD answered; the others may still be unreachable;
+	//   - False   the monitors answered, but the OSD did not in time;
+	//   - Unknown the pool could not be read for another reason.
+	//
+	// A CephClusterConnection sums up the pools of its RBD classes. The condition
+	// is absent on a CephFS class and on a connection without RBD classes.
+	ConditionTypeOSDsReachable = "OSDsReachable"
+
 	ConditionTypeDeprecatedFieldsInUse = "DeprecatedFieldsInUse"
 )
 
@@ -82,10 +95,12 @@ var (
 		ConditionTypeConfigApplied,
 		ConditionTypeBackendReady,
 		ConditionTypeClusterConfigConflict,
+		ConditionTypeOSDsReachable,
 	}
 	CephStorageClassConditionTypes = []string{
 		ConditionTypeReady,
 		ConditionTypeDeprecatedFieldsInUse,
+		ConditionTypeOSDsReachable,
 	}
 	// CephClusterAuthenticationConditionTypes deliberately omits Ready. The
 	// controller does not reconcile this kind towards a desired state — it only
@@ -123,4 +138,11 @@ const (
 	ReasonClusterConnectionNameDeprecated     = "ClusterConnectionNameDeprecated"
 	ReasonClusterAuthenticationNameDeprecated = "ClusterAuthenticationNameDeprecated"
 	ReasonNoDeprecatedFields                  = "NoDeprecatedFields"
+
+	// ReasonOSDAnswered is set on OSDsReachable=True. OSDsReachable=False has the
+	// shared reason Unreachable.
+	ReasonOSDAnswered = "OSDAnswered"
+
+	// ReasonOSDCheckFailed is set on OSDsReachable=Unknown.
+	ReasonOSDCheckFailed = "OSDCheckFailed"
 )

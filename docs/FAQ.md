@@ -241,7 +241,7 @@ d8 k get d8-storage-classes
 d8 k get cephclusterconnection <name> -o jsonpath='{.status.conditions[?(@.type=="Ready")]}'
 ```
 
-`Ready` of a connection folds two stage conditions: `ConfigApplied` (the Secret and the CSI ConfigMap entry are written) and `BackendReady`, the result of the last probe of the monitors, shown in the `BACKEND` column. The probe connects to the monitors in `spec.monitors` as `spec.userID` with `spec.userKey` and runs one read-only request, `ceph fsid`, so it also catches a user whose key is accepted but whose mon caps do not allow reading. The controller probes every connection every 5 minutes and after a change of its spec, at most once a minute. It keeps one connection to the Ceph cluster per `CephClusterConnection`, shared with the reading of the pool space and the check of the RBD image watchers, so the probe usually reuses it and logs in only when there is none. Until a changed spec is probed, `BackendReady` and `Ready` are `Unknown` with the reason `Pending`. A failed probe does not touch existing volumes and does not stop the classes from being reconciled; they wait for the connection with `WaitingForDependency`. The probe reaches only the monitors: the OSDs, managers and metadata servers are not checked.
+`Ready` of a connection folds two stage conditions: `ConfigApplied` (the Secret and the CSI ConfigMap entry are written) and `BackendReady`, the result of the last probe of the monitors, shown in the `BACKEND` column. The probe connects to the monitors in `spec.monitors` as `spec.userID` with `spec.userKey` and runs one read-only request, `ceph fsid`, so it also catches a user whose key is accepted but whose mon caps do not allow reading. The controller probes every connection every 5 minutes and after a change of its spec, at most once a minute. It keeps one connection to the Ceph cluster per `CephClusterConnection`, shared with the reading of the pool space and the check of the RBD image watchers, so the probe usually reuses it and logs in only when there is none. Until a changed spec is probed, `BackendReady` and `Ready` are `Unknown` with the reason `Pending`. A failed probe does not touch existing volumes and does not stop the classes from being reconciled; they wait for the connection with `WaitingForDependency`. The probe reaches only the monitors. The OSDs have a condition of their own, `OSDsReachable`, described below; the managers and metadata servers are not checked.
 
 The controller exports the same as the `csi_ceph_resource_ready` metric. When `Ready` of a resource has not been `True` for 15 minutes, the `D8CsiCephStorageConnectionNotReady` or `D8CsiCephStorageClassNotReady` alert fires and refers to this section.
 
@@ -257,6 +257,16 @@ The controller exports the same as the `csi_ceph_resource_ready` metric. When `R
 | Class | `ReconcileFailed` | The StorageClass or the VolumeSnapshotClass could not be created or updated: a StorageClass of the same name is not managed by the module, or the API request failed. | Read the message. Remove the StorageClass that is in the way. |
 
 `CephStorageClass` also publishes the `DeprecatedFieldsInUse` condition. It is `True` when the class, as `v1alpha1` shows it, sets a field that has been replaced: `clusterConnectionName` (reason `ClusterConnectionNameDeprecated`, use `storageConnectionName`) or `clusterAuthenticationName` (reason `ClusterAuthenticationNameDeprecated`, the field is ignored). It does not affect `Ready`. To move to the new field, replace `clusterConnectionName` with `storageConnectionName` of the same value in one change: the connection of a class cannot be changed, and the API rejects a spec with both fields. These fields exist only in `v1alpha1`, so make the change through `cephstorageclasses.v1alpha1.storage.deckhouse.io`: applying a `v1alpha2` manifest to such a class does not change the field the connection is stored in.
+
+An `RBD` class and its connection also publish the `OSDsReachable` condition. Once a minute the controller reads one object of every pool the `RBD` classes use, and an OSD has to answer it:
+
+| Status | Reason | Meaning |
+|---|---|---|
+| `True` | `OSDAnswered` | An OSD of the pool answered. The other OSDs of the pool may still be unreachable. |
+| `False` | `Unreachable` | The monitors answered, but the OSD did not within 30 seconds. Volumes are most likely not created: see [Why are volumes neither created nor mounted while the monitors are reachable?](#why-are-volumes-neither-created-nor-mounted-while-the-monitors-are-reachable) |
+| `Unknown` | `OSDCheckFailed` | The pool could not be read for another reason, which the message gives: the monitors do not answer, the caps do not allow reading the pool, or there is no such pool. |
+
+On a connection the condition is `False` if it is `False` for at least one pool, and the message names the pools. It does not affect `Ready`: the controller checks from the Pod network and cannot tell whether the nodes reach the OSDs. The same is exported as the `csi_ceph_osds_reachable` metric, and after 10 minutes of `False` the `D8CsiCephOSDsUnreachable` alert fires. A `CephFS` class has no such condition.
 
 ## Why is a CephClusterConnection not deleted?
 
@@ -416,7 +426,7 @@ Most often because a port of the OSDs, managers or metadata servers, or port 330
 
 The error with `already exists` does not mean that the volume exists. Restarting the driver does not help while the port is closed. After it is opened, volumes are created and mounted without restarting anything, within two minutes.
 
-`Ready` of the `CephClusterConnection` and of the `CephStorageClass` stays `True`, since the controller checks only the monitors. If the OSDs are unreachable for the `controller` pod of the module, its log has `unable to read the space of the RBD pools` with `Connection timed out`.
+`Ready` of the `CephClusterConnection` and of the `CephStorageClass` stays `True`, since it depends only on the monitors. If the OSDs of an RBD pool are unreachable for the `controller` pod of the module as well, the [`OSDsReachable` condition](#what-do-the-status-conditions-and-reasons-mean) of both resources is `False` and the `D8CsiCephOSDsUnreachable` alert fires. `True` does not rule out a closed port: the controller checks one OSD per pool, and not from the nodes.
 
 To find the closed port:
 

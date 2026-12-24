@@ -1,3 +1,7 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+improvements:
+  - "`CephClusterConnection` и `CephStorageClass` типа `RBD` публикуют условие `OSDsReachable`. Оно равно `False`, если мониторы отвечают модулю, а OSD пула — нет; раньше такой сбой был виден только в логе контроллера. `Ready` от него не зависит."
+  - "Алерт `D8CsiCephOSDsUnreachable` срабатывает, если OSD пула не отвечают модулю 10 минут."

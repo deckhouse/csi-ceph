@@ -154,12 +154,12 @@ type CephStorageClassStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// The latest observations of the resource state. Condition types: `Ready`, `DeprecatedFieldsInUse`.
+	// The latest observations of the resource state. Condition types: `Ready`, `DeprecatedFieldsInUse`, `OSDsReachable`.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
 	// +crd-enricher:unset:items.description
-	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the StorageClass and the\nVolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile\npass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the spec\nsets `clusterConnectionName` or `clusterAuthenticationName`, the message names them and what to\ndo; it does not affect `Ready`. The condition is absent until the controller has processed the\nresource for the first time."
+	// +crd-enricher:raw:items.properties.type.description="Condition type. `Ready` is `True` once the StorageClass and the\nVolumeSnapshotClass are in place and the connection is `Ready`, and `False` when a reconcile\npass failed or the connection is not `Ready`. `DeprecatedFieldsInUse` is `True` while the spec\nsets `clusterConnectionName` or `clusterAuthenticationName`, the message names them and what to\ndo; it does not affect `Ready`. `OSDsReachable` is `True` when an\nOSD of the pool answered the controller on the last read, once a minute, `False` with the reason\n`Unreachable` when the monitors answered and the OSD did not, and `Unknown` when the pool could not\nbe read for another reason; it does not check the access from the nodes, does not affect `Ready` and\nis absent on a `CephFS` class. The condition is absent until the controller has processed the\nresource for the first time."
 	// +crd-enricher:raw:items.properties.status.description=Current status of the condition.
 	// +crd-enricher:raw:items.properties.observedGeneration.description=The value of `metadata.generation` this condition was set against.
 	// +crd-enricher:raw:items.properties.lastTransitionTime.description="Timestamp of the last status transition for this condition. It is not bumped\nwhen only the reason or the message changes."

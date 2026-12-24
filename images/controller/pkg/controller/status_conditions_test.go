@@ -31,8 +31,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	storagev1alpha1 "github.com/deckhouse/csi-ceph/api/v1alpha1"
+	"github.com/deckhouse/csi-ceph/images/controller/pkg/cephconn"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/internal"
+	"github.com/deckhouse/csi-ceph/images/controller/pkg/rbdcapacity"
 	"github.com/deckhouse/sds-common-lib/conditions"
+	"github.com/deckhouse/sds-common-lib/logger"
 )
 
 func newStatusTestClient(t *testing.T, objs ...client.Object) client.Client {
@@ -68,11 +71,13 @@ func TestEveryDeclaredConditionTypeIsWritten(t *testing.T) {
 	t.Run("CephStorageClass", func(t *testing.T) {
 		sc := &storagev1alpha1.CephStorageClass{}
 		sc.Name = "sc"
+		sc.Spec = rbdClassSpec("cc")
 		cl := newStatusTestClient(t, sc)
 
 		if err := updateCephStorageClassStatus(ctx, cl, nil, sc, nil, "created"); err != nil {
 			t.Fatalf("updating status: %v", err)
 		}
+		publishRBDCapacity(t, cl)
 
 		got := &storagev1alpha1.CephStorageClass{}
 		if err := cl.Get(ctx, client.ObjectKey{Name: "sc"}, got); err != nil {
@@ -85,11 +90,12 @@ func TestEveryDeclaredConditionTypeIsWritten(t *testing.T) {
 	t.Run("CephClusterConnection", func(t *testing.T) {
 		cc := &storagev1alpha1.CephClusterConnection{}
 		cc.Name = "cc"
-		cl := newStatusTestClient(t, cc)
+		cl := newStatusTestClient(t, cc, &storagev1alpha1.CephStorageClass{ObjectMeta: metav1.ObjectMeta{Name: "sc"}, Spec: rbdClassSpec("cc")})
 
 		if err := updateCephClusterConnectionStatus(ctx, cl, nil, cc, nil, "created", passedProbe, clusterConfigConflictCondition(cc.Generation, "")); err != nil {
 			t.Fatalf("updating status: %v", err)
 		}
+		publishRBDCapacity(t, cl)
 
 		got := &storagev1alpha1.CephClusterConnection{}
 		if err := cl.Get(ctx, client.ObjectKey{Name: "cc"}, got); err != nil {
@@ -146,6 +152,28 @@ func TestCephClusterAuthenticationPublishesNoReady(t *testing.T) {
 		if c.Type == storagev1alpha1.ConditionTypeReady {
 			t.Error("a Ready condition was published on CephClusterAuthentication")
 		}
+	}
+}
+
+func rbdClassSpec(connection string) storagev1alpha1.CephStorageClassSpec {
+	return storagev1alpha1.CephStorageClassSpec{
+		Type:                  storagev1alpha1.CephStorageClassTypeRBD,
+		StorageConnectionName: connection,
+		RBD:                   &storagev1alpha1.CephStorageClassRBD{Pool: "rbd"},
+	}
+}
+
+type failingPoolReader struct{}
+
+func (failingPoolReader) ReadPools(context.Context, cephconn.Credentials, []string, bool) (map[string]*rbdcapacity.PoolStats, error) {
+	return nil, errors.New("no Ceph in the test")
+}
+
+func publishRBDCapacity(t *testing.T, cl client.Client) {
+	t.Helper()
+	p := &rbdcapacity.Publisher{Client: cl, Reader: failingPoolReader{}, Log: logger.NewNop()}
+	if err := p.Sync(context.Background()); err != nil {
+		t.Fatalf("publishing the RBD capacity: %v", err)
 	}
 }
 

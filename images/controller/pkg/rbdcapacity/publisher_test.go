@@ -38,6 +38,7 @@ import (
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/cephconn"
 	"github.com/deckhouse/csi-ceph/images/controller/pkg/rbdwatch"
 	sdscapacity "github.com/deckhouse/sds-common-lib/capacity"
+	"github.com/deckhouse/sds-common-lib/conditions"
 	"github.com/deckhouse/sds-common-lib/logger"
 )
 
@@ -185,7 +186,7 @@ func newPublisher(t *testing.T, reader PoolReader, objs ...client.Object) *Publi
 		Client: fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(objs...).
-			WithStatusSubresource(&v1alpha1.CephStorageClass{}).
+			WithStatusSubresource(&v1alpha1.CephStorageClass{}, &v1alpha1.CephClusterConnection{}).
 			Build(),
 		Reader: reader,
 		Log:    logger.NewNop(),
@@ -423,6 +424,7 @@ func TestPublishingKeepsTheVerdictOfTheReconciler(t *testing.T) {
 		t.Fatal("capacity was not published")
 	}
 	got.Status.Capacity = nil
+	conditions.Remove(&got.Status.Conditions, v1alpha1.ConditionTypeOSDsReachable)
 	if diff := cmp.Diff(want, got.Status); diff != "" {
 		t.Fatalf("the status besides capacity changed (-want +got):\n%s", diff)
 	}

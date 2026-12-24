@@ -44,10 +44,11 @@ const (
 	DefaultInterval       = time.Minute
 	DefaultDetailInterval = 10 * time.Minute
 
-	refreshPeriod     = 5 * time.Minute
-	changeShare       = 0.01
-	connectionTimeout = 2 * time.Minute
-	granularity       = int64(1) << 20
+	refreshPeriod  = 5 * time.Minute
+	changeShare    = 0.01
+	readTimeout    = 2 * time.Minute
+	publishTimeout = 30 * time.Second
+	granularity    = int64(1) << 20
 )
 
 type PoolStats struct {
@@ -76,6 +77,7 @@ type Publisher struct {
 	reads      map[string]bool
 	measuredAt map[string]time.Time
 	details    map[poolKey]detail
+	osds       map[poolKey]bool
 }
 
 type poolKey struct {
@@ -157,9 +159,16 @@ func (p *Publisher) Sync(ctx context.Context) error {
 			delete(p.details, key)
 		}
 	}
+	for key := range p.osds {
+		if _, ok := byConnection[key.connection]; !ok {
+			delete(p.osds, key)
+		}
+	}
 	p.mu.Unlock()
 
-	cephconn.ForEach(ctx, slices.Sorted(maps.Keys(byConnection)), cephconn.ParallelConnections, connectionTimeout, func(ctx context.Context, name string) {
+	p.dropUncheckedConnections(ctx, byConnection)
+
+	cephconn.ForEach(ctx, slices.Sorted(maps.Keys(byConnection)), cephconn.ParallelConnections, readTimeout+publishTimeout, func(ctx context.Context, name string) {
 		p.syncConnection(ctx, name, byConnection[name])
 	})
 
@@ -167,12 +176,6 @@ func (p *Publisher) Sync(ctx context.Context) error {
 }
 
 func (p *Publisher) syncConnection(ctx context.Context, name string, classes []*v1alpha1.CephStorageClass) {
-	connection := &v1alpha1.CephClusterConnection{}
-	if err := p.Client.Get(ctx, client.ObjectKey{Name: name}, connection); err != nil {
-		p.recordRead(name, fmt.Errorf("unable to get the CephClusterConnection: %w", err), nil)
-		return
-	}
-
 	var pools []string
 	for _, class := range classes {
 		if !slices.Contains(pools, class.Spec.RBD.Pool) {
@@ -181,8 +184,20 @@ func (p *Publisher) syncConnection(ctx context.Context, name string, classes []*
 	}
 	slices.Sort(pools)
 
+	connection := &v1alpha1.CephClusterConnection{}
+	if err := p.Client.Get(ctx, client.ObjectKey{Name: name}, connection); err != nil {
+		err = fmt.Errorf("unable to get the CephClusterConnection: %w", err)
+		p.recordRead(name, err, nil)
+		p.publishOSDs(ctx, name, nil, classes, pools, osdVerdicts(pools, nil, err))
+		return
+	}
+
 	measure := p.dueForDetails(name, p.now())
-	stats, err := p.Reader.ReadPools(ctx, cephconn.Credentials{
+	// Several pools with silent OSDs take the whole time of the read, and the
+	// verdict still has to be written after it.
+	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	stats, err := p.Reader.ReadPools(readCtx, cephconn.Credentials{
 		Name:     name,
 		Monitors: connection.Spec.Monitors,
 		UserID:   connection.Spec.UserID,
@@ -190,6 +205,7 @@ func (p *Publisher) syncConnection(ctx context.Context, name string, classes []*
 	}, pools, measure)
 	readAt := p.now()
 	p.recordRead(name, err, pools)
+	verdicts := osdVerdicts(pools, stats, err, connection.Spec.UserKey)
 	if measure && stats != nil {
 		p.measure(ctx, name, connection.Spec.ClusterID, stats, readAt)
 	}
@@ -212,6 +228,8 @@ func (p *Publisher) syncConnection(ctx context.Context, name string, classes []*
 			p.Log.Error("unable to publish the capacity of the CephStorageClass", logger.Err(err), "cephStorageClass", class.Name)
 		}
 	}
+
+	p.publishOSDs(ctx, name, connection, classes, pools, verdicts)
 }
 
 func (p *Publisher) recordRead(name string, err error, pools []string) {
