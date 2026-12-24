@@ -1,0 +1,24 @@
+date: "2026-12-24"
+summary: "The module stores Ceph resources as `v1alpha2` and keeps serving `v1alpha1`."
+
+highlights:
+  - "`CephClusterConnection` and `CephStorageClass` are stored as `storage.deckhouse.io/v1alpha2`. The controller migrates existing objects itself, and `v1alpha1` manifests and clients keep working through the conversion webhook."
+
+improvements:
+  - "A module with Ceph objects cannot be disabled until the controller has migrated all of them to `v1alpha2`."
+  - "While the module is disabled or its controller is unavailable, `CephClusterConnection` and `CephStorageClass` can be read through `v1alpha2`, the version `kubectl` picks by default."
+  - "If `VolumeSnapshotClass` objects could not be updated during the migration from the ceph-csi module because the API conversion was unavailable, the module repeats this step by itself."
+
+fixes:
+  - "Switching a manifest applied with `kubectl apply --server-side` from `v1alpha1` to `v1alpha2` no longer fails with `missing metadata in converted object` if the manifest contains `status`."
+
+upgrade_notes:
+  - "Upgrade from `v0.8.1` with its controller and conversion webhook ready. If you are on an earlier version, install that transition release first. Manifests do not have to be changed."
+  - "After the upgrade, the controller migrates existing objects to `v1alpha2`, which usually takes a few minutes. Attached volumes keep working."
+  - "After a rollback to `v0.8.1`, objects that have already been migrated remain stored as `v1alpha2` and are available while the module is enabled and its conversion webhook works. Do not disable the module in this state: it cannot be enabled again. Upgrade to `v0.9.0` first."
+
+known_issues:
+  - "While the module controller is unavailable or the module is disabled, `v1alpha1` requests fail. This also applies to the sds-elastic module, which works with these resources through `v1alpha1`: until the csi-ceph controller is ready again, it cannot create or change connections and classes. Attached volumes are not affected."
+
+docs:
+  - "The Custom Resources section describes the `v1alpha2` storage and the rollback to `v0.8.1`."
