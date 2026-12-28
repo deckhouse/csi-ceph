@@ -87,6 +87,18 @@ var storedObjects = []storedObject{
 		annotations: []string{legacyConnection},
 	},
 	{
+		resource: classes, name: "rbd-data-pool", status: status(capacity),
+		spec:        `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"defaultFSType":"ext4","pool":"p","dataPool":"data"}}`,
+		want:        `{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","fsType":"ext4","pool":"p","dataPool":"data"}`,
+		annotations: []string{legacyConnection},
+	},
+	{
+		resource: classes, name: "cephfs-data-pool", status: status(""),
+		spec:        `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+		want:        `{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+		annotations: []string{legacyConnection},
+	},
+	{
 		resource: classes, name: "rbd-canonical", status: unknown,
 		spec: `{"storageConnectionName":"ceph","reclaimPolicy":"Retain","type":"RBD","rbd":{"defaultFSType":"xfs","pool":"p"},"cephFS":{"fsName":""}}`,
 		want: `{"storageConnectionName":"ceph","reclaimPolicy":"Retain","type":"RBD","fsType":"xfs","pool":"p","cephFS":{"fsName":""}}`,
@@ -194,19 +206,35 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 
 	t.Run("LIST returns every object in both versions", func(t *testing.T) {
 		for _, resource := range []string{classes, connections} {
-			want := 0
-			for _, o := range storedObjects {
-				if o.resource == resource {
-					want++
+			for _, version := range []string{oldVersion, newVersion} {
+				want := make(map[string]any)
+				for _, o := range storedObjects {
+					if o.resource != resource {
+						continue
+					}
+					if version == oldVersion {
+						want[o.name] = created[o.name].Object["spec"]
+					} else {
+						want[o.name] = jsonMap(t, o.want)
+					}
 				}
-			}
-			for _, client := range []dynamic.ResourceInterface{old(resource), current(resource)} {
-				list, err := client.List(ctx, metav1.ListOptions{})
+				list, err := api.Resource(gvr(version, resource)).List(ctx, metav1.ListOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(list.Items) != want {
-					t.Fatalf("%s: %d objects, want %d", resource, len(list.Items), want)
+				if len(list.Items) != len(want) {
+					t.Fatalf("%s %s: %d objects, want %d", version, resource, len(list.Items), len(want))
+				}
+				for _, item := range list.Items {
+					name := item.GetName()
+					spec, ok := want[name]
+					if !ok {
+						t.Fatalf("%s %s: unexpected or duplicate object %q", version, resource, name)
+					}
+					if !reflect.DeepEqual(spec, item.Object["spec"]) {
+						t.Fatalf("%s %s %s: unexpected spec", version, resource, name)
+					}
+					delete(want, name)
 				}
 			}
 		}
@@ -344,6 +372,8 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 	t.Run("conversion annotations cannot create what v1alpha1 rejects", func(t *testing.T) {
 		cephFS := `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`
 		for _, tt := range []struct{ key, value string }{
+			{legacyRBD, `{"dataPool":"forbidden"}`},
+			{legacyRBD, `{"defaultFSType":"xfs","dataPool":"forbidden"}`},
 			{legacyRBD, `{"defaultFSType":"xfs","pool":"forbidden"}`},
 			{legacyRBD, `{"pool":"forbidden","defaultFSType":"xfs"}`},
 			{legacyRBD, `{ "pool": "forbidden" }`},
@@ -359,8 +389,9 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 		} {
 			obj := object(t, newVersion, classes, "forged", cephFS)
 			obj.SetAnnotations(map[string]string{tt.key: tt.value})
-			if _, err := current(classes).Create(ctx, obj, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); !apierrors.IsInvalid(err) {
-				t.Errorf("%s=%s: %v, want Invalid", tt.key, tt.value, err)
+			_, err := current(classes).Create(ctx, obj, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+			if !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "d8-csi-ceph-conversion-markers") {
+				t.Errorf("%s=%s: %v, want Invalid from the conversion policy", tt.key, tt.value, err)
 			}
 		}
 	})
@@ -385,6 +416,24 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 		}
 	})
 
+	t.Run("data pools are immutable through v1alpha2", func(t *testing.T) {
+		for _, tt := range []struct{ name, body string }{
+			{"rbd-elastic", `{"spec":{"dataPool":"data"}}`},
+			{"rbd-data-pool", `{"spec":{"dataPool":"other"}}`},
+			{"rbd-data-pool", `{"spec":{"dataPool":null}}`},
+			{"cephfs-elastic", `{"spec":{"cephFS":{"dataPool":"data"}}}`},
+			{"cephfs-data-pool", `{"spec":{"cephFS":{"dataPool":"other"}}}`},
+			{"cephfs-data-pool", `{"spec":{"cephFS":{"dataPool":null}}}`},
+		} {
+			before := get(t, old(classes), tt.name)
+			_, err := current(classes).Patch(ctx, tt.name, types.MergePatchType, []byte(tt.body), metav1.PatchOptions{})
+			if !apierrors.IsInvalid(err) {
+				t.Errorf("%s: %s: %v, want Invalid", tt.name, tt.body, err)
+			}
+			requireSame(t, "stored class after rejected patch", before, get(t, old(classes), tt.name))
+		}
+	})
+
 	t.Run("create in v1alpha2", func(t *testing.T) {
 		for _, tt := range []struct{ name, spec, stored, read string }{
 			{
@@ -397,6 +446,16 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 				"new-cephfs", `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`,
 				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`,
 				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs"}}`,
+			},
+			{
+				"new-rbd-data", `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"p","dataPool":"data"}`,
+				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","dataPool":"data","defaultFSType":"ext4"}}`,
+				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"p","dataPool":"data"}`,
+			},
+			{
+				"new-cephfs-data", `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+				`{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
 			},
 		} {
 			if _, err := current(classes).Create(ctx, object(t, newVersion, classes, tt.name, tt.spec), metav1.CreateOptions{}); err != nil {
@@ -414,7 +473,7 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 			if written.GetGeneration() != got.GetGeneration() {
 				t.Errorf("%s: a write through v1alpha1 changed the generation", tt.name)
 			}
-			if fs, _, _ := unstructured.NestedString(written.Object, "spec", "fsType"); tt.name == "new-rbd" && fs != "ext4" {
+			if fs, _, _ := unstructured.NestedString(written.Object, "spec", "fsType"); strings.HasPrefix(tt.name, "new-rbd") && fs != "ext4" {
 				t.Errorf("%s: fsType %q after a write through v1alpha1", tt.name, fs)
 			}
 			obj := object(t, newVersion, classes, tt.name, tt.spec)
@@ -429,22 +488,48 @@ func TestLegacyObjectsMoveToV1alpha2Storage(t *testing.T) {
 	})
 
 	t.Run("create in v1alpha1 with the webhook", func(t *testing.T) {
-		spec := `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p"}}`
-		if _, err := old(classes).Create(ctx, object(t, oldVersion, classes, "new-old", spec), metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		want := `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","defaultFSType":"ext4"}}`
-		if diff := cmp.Diff(jsonMap(t, want), get(t, old(classes), "new-old").Object["spec"]); diff != "" {
-			t.Errorf("v1alpha1 (-want +got):\n%s", diff)
+		for _, tt := range []struct{ name, spec, stored, read string }{
+			{"new-old", `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p"}}`,
+				`{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","defaultFSType":"ext4"}}`,
+				`{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","pool":"p","fsType":"ext4"}`},
+			{"new-old-rbd-data", `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","dataPool":"data"}}`,
+				`{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","dataPool":"data","defaultFSType":"ext4"}}`,
+				`{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","pool":"p","dataPool":"data","fsType":"ext4"}`},
+			{"new-old-cephfs-data", `{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+				`{"clusterConnectionName":"ec","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+				`{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`},
+		} {
+			obj := object(t, oldVersion, classes, tt.name, tt.spec)
+			if _, err := old(classes).Create(ctx, obj, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			got := get(t, old(classes), tt.name)
+			if diff := cmp.Diff(jsonMap(t, tt.stored), got.Object["spec"]); diff != "" {
+				t.Errorf("%s in v1alpha1 (-want +got):\n%s", tt.name, diff)
+			}
+			if diff := cmp.Diff(jsonMap(t, tt.read), get(t, current(classes), tt.name).Object["spec"]); diff != "" {
+				t.Errorf("%s in v1alpha2 (-want +got):\n%s", tt.name, diff)
+			}
+			obj.SetResourceVersion(got.GetResourceVersion())
+			if _, err := old(classes).Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+				t.Errorf("%s: replace with the same manifest: %v", tt.name, err)
+			}
+			requireUnchanged(t, got, get(t, old(classes), tt.name))
 		}
 	})
 
 	t.Run("server-side apply of a v1alpha2 manifest over a v1alpha1 class", func(t *testing.T) {
-		manifest := object(t, newVersion, classes, "rbd-elastic", `{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","fsType":"ext4","pool":"p"}`)
-		if _, err := current(classes).Apply(ctx, manifest.GetName(), manifest, metav1.ApplyOptions{FieldManager: "gitops"}); err != nil {
-			t.Fatal(err)
+		for name, spec := range map[string]string{
+			"rbd-elastic":      `{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","fsType":"ext4","pool":"p"}`,
+			"rbd-data-pool":    `{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"RBD","fsType":"ext4","pool":"p","dataPool":"data"}`,
+			"cephfs-data-pool": `{"storageConnectionName":"ec","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+		} {
+			manifest := object(t, newVersion, classes, name, spec)
+			if _, err := current(classes).Apply(ctx, name, manifest, metav1.ApplyOptions{FieldManager: "gitops"}); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			requireUnchanged(t, created[name], get(t, old(classes), name))
 		}
-		requireUnchanged(t, created["rbd-elastic"], get(t, old(classes), "rbd-elastic"))
 	})
 
 	t.Run("connection spec is written through v1alpha2", func(t *testing.T) {

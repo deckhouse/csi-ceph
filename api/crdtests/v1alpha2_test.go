@@ -19,6 +19,7 @@ package crdtests
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -139,7 +141,32 @@ func TestV1alpha2(t *testing.T) {
 			wantErr: []string{"spec.fsType", "Unsupported value"},
 		},
 		{name: "RBD with an empty cephFS", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.CephFS = &v1alpha2.CephStorageClassCephFS{} }},
+		{name: "RBD with dataPool", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.DataPool = "EC_Pool.Data-01" }},
+		{name: "RBD with 253-byte dataPool", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.DataPool = strings.Repeat("a", 253) }},
+		{
+			name: "RBD with 254-byte dataPool", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.DataPool = strings.Repeat("a", 254) },
+			wantErr: []string{"spec.dataPool", "253"},
+		},
+		{
+			name: "RBD with dataPool equal to pool", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.DataPool = c.Spec.Pool },
+			wantErr: []string{"spec.dataPool", "Field 'dataPool' must differ from 'pool'."},
+		},
+		{
+			name: "RBD with cephFS.dataPool", base: rbdClassV1alpha2,
+			change:  func(c *class) { c.Spec.CephFS = &v1alpha2.CephStorageClassCephFS{DataPool: "cephfs-data"} },
+			wantErr: []string{"Field 'cephFS.dataPool' is forbidden for 'RBD' type."},
+		},
 		{name: "CephFS", base: cephFSClassV1alpha2, change: func(*class) {}},
+		{name: "CephFS with cephFS.dataPool", base: cephFSClassV1alpha2, change: func(c *class) { c.Spec.CephFS.DataPool = "CephFS_EC.Pool-01" }},
+		{name: "CephFS with 253-byte cephFS.dataPool", base: cephFSClassV1alpha2, change: func(c *class) { c.Spec.CephFS.DataPool = strings.Repeat("b", 253) }},
+		{
+			name: "CephFS with 254-byte cephFS.dataPool", base: cephFSClassV1alpha2, change: func(c *class) { c.Spec.CephFS.DataPool = strings.Repeat("b", 254) },
+			wantErr: []string{"spec.cephFS.dataPool", "253"},
+		},
+		{
+			name: "CephFS with dataPool", base: cephFSClassV1alpha2, change: func(c *class) { c.Spec.DataPool = "ec-data" },
+			wantErr: []string{"Field 'dataPool' is forbidden for 'CephFS' type."},
+		},
 		{
 			name: "RBD without pool", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.Pool = "" },
 			wantErr: []string{"Field 'pool' is required for 'RBD' type."},
@@ -217,6 +244,67 @@ func TestV1alpha2(t *testing.T) {
 			wantErr: []string{"spec.type", "Value is immutable."},
 		},
 		{name: "labels", base: rbdClassV1alpha2, change: func(c *class) { c.Labels = map[string]string{"a": "b"} }},
+		{
+			name: "labels on RBD with dataPool",
+			base: func() *class {
+				csc := rbdClassV1alpha2()
+				csc.Spec.DataPool = "ec-data"
+				return csc
+			},
+			change: func(c *class) { c.Labels = map[string]string{"a": "b"} },
+		},
+		{name: "labels on CephFS without dataPool", base: cephFSClassV1alpha2, change: func(c *class) { c.Labels = map[string]string{"a": "b"} }},
+		{
+			name: "labels on CephFS with dataPool",
+			base: func() *class {
+				csc := cephFSClassV1alpha2()
+				csc.Spec.CephFS.DataPool = "cephfs-ec"
+				return csc
+			},
+			change: func(c *class) { c.Labels = map[string]string{"a": "b"} },
+		},
+		{name: "dataPool added", base: rbdClassV1alpha2, change: func(c *class) { c.Spec.DataPool = "ec-data" }, wantErr: []string{"spec.dataPool", "Value is immutable."}},
+		{
+			name: "dataPool changed",
+			base: func() *class {
+				csc := rbdClassV1alpha2()
+				csc.Spec.DataPool = "ec-data"
+				return csc
+			},
+			change:  func(c *class) { c.Spec.DataPool = "ec-other" },
+			wantErr: []string{"spec.dataPool", "Value is immutable."},
+		},
+		{
+			name: "dataPool removed",
+			base: func() *class {
+				csc := rbdClassV1alpha2()
+				csc.Spec.DataPool = "ec-data"
+				return csc
+			},
+			change:  func(c *class) { c.Spec.DataPool = "" },
+			wantErr: []string{"spec.dataPool", "Value is immutable."},
+		},
+		{name: "cephFS.dataPool added", base: cephFSClassV1alpha2, change: func(c *class) { c.Spec.CephFS.DataPool = "cephfs-ec" }, wantErr: []string{"spec.cephFS.dataPool", "Value is immutable."}},
+		{
+			name: "cephFS.dataPool changed",
+			base: func() *class {
+				csc := cephFSClassV1alpha2()
+				csc.Spec.CephFS.DataPool = "cephfs-ec"
+				return csc
+			},
+			change:  func(c *class) { c.Spec.CephFS.DataPool = "cephfs-other" },
+			wantErr: []string{"spec.cephFS.dataPool", "Value is immutable."},
+		},
+		{
+			name: "cephFS.dataPool removed",
+			base: func() *class {
+				csc := cephFSClassV1alpha2()
+				csc.Spec.CephFS.DataPool = "cephfs-ec"
+				return csc
+			},
+			change:  func(c *class) { c.Spec.CephFS.DataPool = "" },
+			wantErr: []string{"spec.cephFS.dataPool", "Value is immutable."},
+		},
 	} {
 		t.Run("update class/"+tt.name, func(t *testing.T) {
 			csc := tt.base()
@@ -226,6 +314,119 @@ func TestV1alpha2(t *testing.T) {
 			}
 			tt.change(csc)
 			expectAdmission(t, cl.Update(ctx, csc), tt.wantErr...)
+		})
+	}
+
+	for _, tt := range []struct {
+		name    string
+		spec    map[string]any
+		wantErr []string
+	}{
+		{
+			name: "RBD with empty dataPool",
+			spec: map[string]any{
+				"storageConnectionName": "ceph",
+				"reclaimPolicy":         "Delete",
+				"type":                  v1alpha2.CephStorageClassTypeRBD,
+				"pool":                  "rbd",
+				"dataPool":              "",
+			},
+			wantErr: []string{"spec.dataPool", "at least 1"},
+		},
+		{
+			name: "CephFS with empty cephFS.dataPool",
+			spec: map[string]any{
+				"storageConnectionName": "ceph",
+				"reclaimPolicy":         "Delete",
+				"type":                  v1alpha2.CephStorageClassTypeCephFS,
+				"cephFS":                map[string]any{"fsName": "cephfs", "dataPool": ""},
+			},
+			wantErr: []string{"spec.cephFS.dataPool", "at least 1"},
+		},
+		{
+			name: "RBD with empty cephFS fsName",
+			spec: map[string]any{
+				"storageConnectionName": "ceph",
+				"reclaimPolicy":         "Delete",
+				"type":                  v1alpha2.CephStorageClassTypeRBD,
+				"pool":                  "rbd",
+				"cephFS":                map[string]any{"fsName": ""},
+			},
+		},
+	} {
+		t.Run("raw create class/"+tt.name, func(t *testing.T) {
+			obj := &unstructured.Unstructured{
+				Object: map[string]any{
+					"apiVersion": v1alpha2.SchemeGroupVersion.String(),
+					"kind":       "CephStorageClass",
+					"metadata":   map[string]any{"name": objectName("raw-create", tt.name)},
+					"spec":       tt.spec,
+				},
+			}
+			expectAdmission(t, cl.Create(ctx, obj), tt.wantErr...)
+		})
+	}
+
+	for _, tt := range []struct {
+		name      string
+		base      func() *class
+		patchType types.PatchType
+		patchBody string
+		wantErr   []string
+	}{
+		{
+			name: "merge patch null dataPool",
+			base: func() *class {
+				csc := rbdClassV1alpha2()
+				csc.Spec.DataPool = "ec-data"
+				return csc
+			},
+			patchType: types.MergePatchType,
+			patchBody: `{"spec":{"dataPool":null}}`,
+			wantErr:   []string{"spec.dataPool", "Value is immutable."},
+		},
+		{
+			name: "json patch remove dataPool",
+			base: func() *class {
+				csc := rbdClassV1alpha2()
+				csc.Spec.DataPool = "ec-data"
+				return csc
+			},
+			patchType: types.JSONPatchType,
+			patchBody: `[{"op":"remove","path":"/spec/dataPool"}]`,
+			wantErr:   []string{"spec.dataPool", "Value is immutable."},
+		},
+		{
+			name: "merge patch null cephFS.dataPool",
+			base: func() *class {
+				csc := cephFSClassV1alpha2()
+				csc.Spec.CephFS.DataPool = "cephfs-ec"
+				return csc
+			},
+			patchType: types.MergePatchType,
+			patchBody: `{"spec":{"cephFS":{"dataPool":null}}}`,
+			wantErr:   []string{"spec.cephFS.dataPool", "Value is immutable."},
+		},
+		{
+			name: "json patch remove cephFS.dataPool",
+			base: func() *class {
+				csc := cephFSClassV1alpha2()
+				csc.Spec.CephFS.DataPool = "cephfs-ec"
+				return csc
+			},
+			patchType: types.JSONPatchType,
+			patchBody: `[{"op":"remove","path":"/spec/cephFS/dataPool"}]`,
+			wantErr:   []string{"spec.cephFS.dataPool", "Value is immutable."},
+		},
+	} {
+		t.Run("patch class/"+tt.name, func(t *testing.T) {
+			csc := tt.base()
+			csc.Name = objectName("patch", tt.name)
+			if err := cl.Create(ctx, csc); err != nil {
+				t.Fatal(err)
+			}
+			patch := client.RawPatch(tt.patchType, []byte(tt.patchBody))
+			expectAdmission(t, cl.Patch(ctx, csc.DeepCopy(), patch), tt.wantErr...)
 		})
 	}
 

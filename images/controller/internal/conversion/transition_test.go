@@ -63,6 +63,20 @@ func TestServerSideApplySwitchesVersionAfterCanonicalFields(t *testing.T) {
 			rejected:  apierrors.IsInvalid,
 		},
 		{
+			name:      "data-pool",
+			former:    `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","dataPool":"data","defaultFSType":"xfs"}}`,
+			canonical: `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","dataPool":"data","defaultFSType":"xfs"}}`,
+			current:   `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","pool":"p","dataPool":"data","fsType":"xfs"}`,
+			rejected:  apierrors.IsInvalid,
+		},
+		{
+			name:      "data-pool-cephfs",
+			former:    `{"clusterConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+			canonical: `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+			current:   `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}}`,
+			rejected:  apierrors.IsInvalid,
+		},
+		{
 			name:      "authentication-name",
 			former:    `{"storageConnectionName":"ceph","clusterAuthenticationName":"auth","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","defaultFSType":"xfs"}}`,
 			canonical: `{"storageConnectionName":"ceph","reclaimPolicy":"Delete","type":"RBD","rbd":{"pool":"p","defaultFSType":"xfs"}}`,

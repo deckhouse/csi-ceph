@@ -26,6 +26,7 @@ What differs in `v1alpha2`:
 |---|---|---|
 | CephStorageClass | `spec.storageConnectionName` or `spec.clusterConnectionName` | `spec.storageConnectionName` |
 | CephStorageClass | `spec.rbd.pool` | `spec.pool`, for the `RBD` type only |
+| CephStorageClass | `spec.rbd.dataPool` | `spec.dataPool`, for the `RBD` type only |
 | CephStorageClass | `spec.rbd.defaultFSType` | `spec.fsType`, for the `RBD` type only; `ext4` when not set |
 | CephStorageClass | `spec.clusterAuthenticationName` (ignored) | None |
 | CephStorageClass, CephClusterConnection | `status.phase`, `status.reason` (deprecated) | None, read the `Ready` condition in `status.conditions` |
@@ -39,7 +40,7 @@ When an object has a `v1alpha1` value that `v1alpha2` cannot show, it is returne
 A `CephClusterConnection` manifest needs only the new `apiVersion`. If a `CephStorageClass` manifest is applied with `d8 k apply --server-side`, switch it in two steps with the same field manager:
 
 1. Keep `apiVersion: storage.deckhouse.io/v1alpha1`, replace `clusterConnectionName` with `storageConnectionName` of the same value and remove `clusterAuthenticationName`. For the `CephFS` type, also remove `rbd`; for the `RBD` type, leave it as is. Apply the manifest.
-1. Change `apiVersion` to `storage.deckhouse.io/v1alpha2`, replace `rbd.pool` with `pool` and `rbd.defaultFSType` with `fsType`, keep their values, and apply it again.
+1. Change `apiVersion` to `storage.deckhouse.io/v1alpha2`, replace `rbd.pool` with `pool`, `rbd.dataPool` with `dataPool` (if set), and `rbd.defaultFSType` with `fsType`, keep their values, and apply it again.
 
 If the manifest already sets `storageConnectionName` and there is nothing to remove, skip the first step.
 

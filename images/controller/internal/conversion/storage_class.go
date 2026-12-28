@@ -43,6 +43,7 @@ func (r connectionReference) name() string {
 type rbdSection struct {
 	DefaultFSType *string `json:"defaultFSType,omitempty"`
 	Pool          *string `json:"pool,omitempty"`
+	DataPool      *string `json:"dataPool,omitempty"`
 }
 
 func storageClassUp(fields map[string]any, annotations map[string]string) error {
@@ -112,6 +113,7 @@ func rbdUp(spec map[string]any, annotations map[string]string) error {
 	rbd := rbdSection{
 		DefaultFSType: optionalString(raw, "defaultFSType"),
 		Pool:          optionalString(raw, "pool"),
+		DataPool:      optionalString(raw, "dataPool"),
 	}
 	if spec["type"] == v1alpha2.CephStorageClassTypeCephFS {
 		return encodeAnnotation(annotations, legacyRBD, rbd)
@@ -121,6 +123,7 @@ func rbdUp(spec map[string]any, annotations map[string]string) error {
 	}
 	setOptionalString(spec, "fsType", rbd.DefaultFSType)
 	setOptionalString(spec, "pool", rbd.Pool)
+	setOptionalString(spec, "dataPool", rbd.DataPool)
 	return nil
 }
 
@@ -128,10 +131,12 @@ func rbdDown(spec map[string]any, annotations map[string]string) {
 	rbd := rbdSection{
 		DefaultFSType: optionalString(spec, "fsType"),
 		Pool:          optionalString(spec, "pool"),
+		DataPool:      optionalString(spec, "dataPool"),
 	}
 	delete(spec, "fsType")
 	delete(spec, "pool")
-	present := rbd.DefaultFSType != nil || rbd.Pool != nil
+	delete(spec, "dataPool")
+	present := rbd.DefaultFSType != nil || rbd.Pool != nil || rbd.DataPool != nil
 	if spec["type"] == v1alpha2.CephStorageClassTypeCephFS && !present {
 		present = decodeAnnotation(annotations, legacyRBD, &rbd)
 	}
@@ -141,5 +146,6 @@ func rbdDown(spec map[string]any, annotations map[string]string) {
 	section := map[string]any{"defaultFSType": defaultFSType}
 	setOptionalString(section, "defaultFSType", rbd.DefaultFSType)
 	setOptionalString(section, "pool", rbd.Pool)
+	setOptionalString(section, "dataPool", rbd.DataPool)
 	spec["rbd"] = section
 }

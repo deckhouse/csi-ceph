@@ -40,6 +40,22 @@ d8 k -n d8-csi-ceph get po -l app=csi-node-rbd -o custom-columns=NAME:.metadata.
 
 `profile rbd` в правах mon разрешает пользователю добавлять других клиентов Ceph в blocklist OSD. Это нужно узлу, чтобы подключить том RBD, предыдущий узел которого упал или перезагрузился: ядерный клиент RBD сначала заносит прежнего владельца эксклюзивной блокировки тома в blocklist и только потом забирает блокировку. Без этого права под не запускается на новом узле — см. вопрос про `Permission denied` ниже. Если права mon перечисляют отдельные команды вместо профиля, среди них должна быть `allow command "osd blocklist"`; имени `osd blacklist`, которое использовалось до Ceph 16, недостаточно.
 
+Если в `CephStorageClass` типа `RBD` задан отдельный `dataPool` (`rbd.dataPool` в `v1alpha1`), метаданные образов остаются в `pool`, а данные хранятся в `dataPool`. Выдайте пользователю Ceph права на оба пула:
+
+```ini
+[client.name]
+        key = key
+        caps mgr = "profile rbd pool=<pool>, profile rbd pool=<dataPool>"
+        caps mon = "profile rbd"
+        caps osd = "profile rbd pool=<pool>, profile rbd pool=<dataPool>"
+```
+
+Если `<ec-pool>` — пул с erasure coding, перед созданием томов включите на нём перезапись:
+
+```shell
+ceph osd pool set <ec-pool> allow_ec_overwrites true
+```
+
 ### CephFS
 
 Перед настройкой разрешений CephFS убедитесь, что в CephFS создан subvolumegroup `csi` (или другой, указанный в `Custom resources`).
@@ -66,6 +82,15 @@ ceph fs subvolumegroup create myfs csi
         caps mon = "allow r fsname=myfs"
         caps osd = "allow rw tag cephfs data=myfs, allow rw tag cephfs metadata=myfs"
 ```
+
+Чтобы использовать отдельный пул данных CephFS через `spec.cephFS.dataPool`, привяжите его к файловой системе на стороне Ceph. Если `<ec-pool>` — пул с erasure coding, предварительно включите на нём `allow_ec_overwrites`:
+
+```shell
+ceph osd pool set <ec-pool> allow_ec_overwrites true
+ceph fs add_data_pool <fs> <ec-pool>
+```
+
+Команда `ceph fs add_data_pool` помечает пул тегом файловой системы `<fs>`, поэтому правило `allow rw tag cephfs data=<fs>` в `caps osd` автоматически покрывает привязанный пул данных — добавлять отдельную запись в права osd не нужно.
 
 ### CephFS + RBD
 
@@ -399,6 +424,8 @@ d8 k get events -A --field-selector reason=RBDImageNotWatched
 - `imagesInTrash` — число образов в корзине RBD пула. Образ удалённого тома остаётся там, пока от него зависит снапшот или восстановленный том (см. следующий вопрос), поэтому ненулевое значение объясняет, почему удаление PVC не вернуло место.
 
 `used`, `freeOnDisk` и `freeByQuota` округляются вниз до МиБ. Величины относятся ко всему пулу, включая данные других клиентов кластера Ceph и других классов, которые используют тот же пул. Контроллер читает их с учётными данными CephClusterConnection раз в минуту и записывает, когда величина сдвигается больше чем на 1 % `size`, когда меняется число образов в корзине или квота, и не реже раза в 5 минут; время, когда величины прочитаны, — в `status.capacity.updatedAt`. Если кластер Ceph недоступен, в статусе остаются последние величины со старым `updatedAt`, а метрика `csi_ceph_rbd_capacity_read_success` для CephClusterConnection равна 0. Для чтения контроллер держит одно соединение с кластером на CephClusterConnection, общее с проверкой подписчиков образов RBD, и входит в кластер не чаще раза в минуту. Прав из примеров выше достаточно: `profile rbd` в правах mon разрешает `ceph df`, а права osd на пул — чтение его корзины.
+
+Для CephStorageClass типа `RBD` с заданным `dataPool` (`rbd.dataPool` в `v1alpha1`) контроллер не публикует `status.capacity`, и колонка `Free on disk` остаётся пустой: при разделении пулов данные образов хранятся в `dataPool`, а метаданные и корзина RBD — в `pool`.
 
 ## Что происходит со снапшотами и восстановленными томами, когда один из них удаляют?
 

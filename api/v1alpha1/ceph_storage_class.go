@@ -69,11 +69,16 @@ type CephStorageClassList struct {
 // +k8s:deepcopy-gen=true
 // +kubebuilder:validation:XValidation:rule=`self.type != "CephFS" || (has(self.cephFS) && has(self.cephFS.fsName) && self.cephFS.fsName != "")`,message="Field 'cephFS.fsName' is required for 'CephFS' type."
 // +kubebuilder:validation:XValidation:rule=`self.type != "CephFS" || !has(self.rbd) || !has(self.rbd.pool) || self.rbd.pool == ""`,message="Field 'rbd' is forbidden for 'CephFS' type."
+// +kubebuilder:validation:XValidation:rule=`self.type != "CephFS" || !has(self.rbd) || !has(self.rbd.dataPool)`,message="Field 'rbd.dataPool' is forbidden for 'CephFS' type."
 // +kubebuilder:validation:XValidation:rule=`self.type != "RBD" || (has(self.rbd) && has(self.rbd.pool) && self.rbd.pool != "")`,message="Field 'rbd.pool' is required for 'RBD' type."
 // +kubebuilder:validation:XValidation:rule=`self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.fsName) || self.cephFS.fsName == ""`,message="Field 'cephFS' is forbidden for 'RBD' type."
+// +kubebuilder:validation:XValidation:rule=`self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.dataPool)`,message="Field 'cephFS.dataPool' is forbidden for 'RBD' type."
+// +kubebuilder:validation:XValidation:rule=`!has(self.rbd) || !has(self.rbd.dataPool) || !has(self.rbd.pool) || self.rbd.dataPool != self.rbd.pool`,message="Field 'rbd.dataPool' must differ from 'rbd.pool'.",fieldPath=".rbd.dataPool"
 // +kubebuilder:validation:XValidation:rule=`has(self.storageConnectionName) || has(self.clusterConnectionName)`,message="Field 'storageConnectionName' is required."
 // +kubebuilder:validation:XValidation:rule=`!(has(self.storageConnectionName) && has(self.clusterConnectionName))`,message="Set the connection either in 'storageConnectionName' or in 'clusterConnectionName', not in both."
 // +kubebuilder:validation:XValidation:rule=`(has(self.storageConnectionName) ? self.storageConnectionName : (has(self.clusterConnectionName) ? self.clusterConnectionName : "")) == (has(oldSelf.storageConnectionName) ? oldSelf.storageConnectionName : (has(oldSelf.clusterConnectionName) ? oldSelf.clusterConnectionName : ""))`,message="The connection is immutable: 'storageConnectionName' or 'clusterConnectionName' must keep its value."
+// +kubebuilder:validation:XValidation:rule=`((has(self.rbd) && has(self.rbd.dataPool)) ? self.rbd.dataPool : "") == ((has(oldSelf.rbd) && has(oldSelf.rbd.dataPool)) ? oldSelf.rbd.dataPool : "")`,message="Value is immutable.",fieldPath=".rbd.dataPool"
+// +kubebuilder:validation:XValidation:rule=`((has(self.cephFS) && has(self.cephFS.dataPool)) ? self.cephFS.dataPool : "") == ((has(oldSelf.cephFS) && has(oldSelf.cephFS.dataPool)) ? oldSelf.cephFS.dataPool : "")`,message="Value is immutable.",fieldPath=".cephFS.dataPool"
 type CephStorageClassSpec struct {
 	// Name of the CephClusterConnection custom resource. Replaces `clusterConnectionName`; set only one of the two.
 	// The connection is immutable, but a class may move it from `clusterConnectionName` to `storageConnectionName`
@@ -124,10 +129,18 @@ type CephStorageClassRBD struct {
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf || oldSelf == ""`,message="Value is immutable."
 	DefaultFSType string `json:"defaultFSType"`
 
-	// Name of the RBD pool.
+	// Name of the RBD pool where RBD images are created. Stores image metadata, as well as image data when `rbd.dataPool`
+	// is not set. Immutable.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf || oldSelf == ""`,message="Value is immutable."
 	Pool string `json:"pool"`
+
+	// Optional pool for RBD image data, such as an erasure-coded pool. Images and their metadata stay in `rbd.pool`.
+	// When omitted, both image data and metadata are stored in `rbd.pool`. Immutable.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	DataPool string `json:"dataPool,omitempty"`
 }
 
 // +k8s:deepcopy-gen=true
@@ -136,6 +149,13 @@ type CephStorageClassCephFS struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf || oldSelf == ""`,message="Value is immutable."
 	FSName string `json:"fsName"`
+
+	// Optional data pool attached to the CephFS file system, such as an erasure-coded pool. When omitted, the default
+	// data pool of the file system is used. Immutable.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	DataPool string `json:"dataPool,omitempty"`
 }
 
 // Displays current information about the Storage Class.

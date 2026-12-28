@@ -40,6 +40,22 @@ For a single pool named `rbd`, the following permissions are required:
 
 `profile rbd` in the mon caps lets the user add other Ceph clients to the OSD blocklist. A node needs this to map an RBD volume whose previous node went down or was rebooted: the kernel RBD client blocklists the old owner of the volume's exclusive lock before taking the lock. Without it the Pod does not start on the new node, as described in the question about `Permission denied` below. If the mon caps list individual commands instead of the profile, they must include `allow command "osd blocklist"`; the name `osd blacklist` used before Ceph 16 is not enough.
 
+When an RBD `CephStorageClass` uses a separate `dataPool` (`rbd.dataPool` in `v1alpha1`), image metadata stays in `pool` while image data is stored in `dataPool`. Grant the Ceph user permissions on both pools:
+
+```ini
+[client.name]
+        key = key
+        caps mgr = "profile rbd pool=<pool>, profile rbd pool=<dataPool>"
+        caps mon = "profile rbd"
+        caps osd = "profile rbd pool=<pool>, profile rbd pool=<dataPool>"
+```
+
+If `<ec-pool>` is an erasure-coded pool, enable overwrites on it before creating volumes:
+
+```shell
+ceph osd pool set <ec-pool> allow_ec_overwrites true
+```
+
 ### CephFS
 
 Before configuring CephFS permissions, ensure that a subvolumegroup `csi` (or another one specified in `Custom resources`) is created in CephFS.
@@ -66,6 +82,15 @@ Required permissions for CephFS named `myfs`:
         caps mon = "allow r fsname=myfs"
         caps osd = "allow rw tag cephfs data=myfs, allow rw tag cephfs metadata=myfs"
 ```
+
+To use a separate CephFS data pool via `spec.cephFS.dataPool`, attach it to the file system on the Ceph side. If `<ec-pool>` is an erasure-coded pool, enable `allow_ec_overwrites` on it first:
+
+```shell
+ceph osd pool set <ec-pool> allow_ec_overwrites true
+ceph fs add_data_pool <fs> <ec-pool>
+```
+
+Attaching the pool with `ceph fs add_data_pool` tags it for `<fs>`, so `allow rw tag cephfs data=<fs>` in `caps osd` automatically covers the attached data pool and no separate OSD cap entry is required.
 
 ### CephFS + RBD
 
@@ -399,6 +424,8 @@ The module's controller publishes the space of the pool in `status.capacity` of 
 - `imagesInTrash` is the number of images in the RBD trash of the pool. An image of a deleted volume stays there while a snapshot or a restored volume depends on it, as the next question describes, so a non-zero count explains why deleting a PVC returned no space.
 
 `used`, `freeOnDisk` and `freeByQuota` are rounded down to MiB. The figures are for the whole pool, including the data of other clients of the Ceph cluster and of other classes that use the same pool. The controller reads them with the credentials of the CephClusterConnection once a minute and writes them when a figure moves by more than 1% of `size`, when the trash count or the quota changes, or every 5 minutes; `status.capacity.updatedAt` tells when the figures were read. If the Ceph cluster cannot be reached, the last figures stay in place with their old `updatedAt`, and the `csi_ceph_rbd_capacity_read_success` metric of the CephClusterConnection is 0. The controller keeps one connection to the cluster per CephClusterConnection, shared with the check of the RBD image watchers, and logs in at most once a minute. The caps from the examples above are enough: `profile rbd` in the mon caps allows `ceph df`, and the osd caps of the pool allow listing its trash.
+
+For an `RBD` CephStorageClass with `dataPool` (`rbd.dataPool` in `v1alpha1`) set, the controller does not publish `status.capacity` and the `Free on disk` column remains empty: with split pools, image data is stored in `dataPool`, while image metadata and the RBD trash stay in `pool`.
 
 ## What happens to snapshots and restored volumes when one of them is deleted?
 

@@ -55,6 +55,13 @@ spec:
               cephFS:
                 description: CephFS specific parameters.
                 properties:
+                  dataPool:
+                    description: |-
+                      Optional data pool attached to the CephFS file system, such as an erasure-coded pool. When omitted, the default
+                      data pool of the file system is used. Immutable.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
                   fsName:
                     description: Name of the CephFS file system.
                     type: string
@@ -78,6 +85,13 @@ spec:
               rbd:
                 description: Rados Block Device specific parameters.
                 properties:
+                  dataPool:
+                    description: |-
+                      Optional pool for RBD image data, such as an erasure-coded pool. Images and their metadata stay in `rbd.pool`.
+                      When omitted, both image data and metadata are stored in `rbd.pool`. Immutable.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
                   defaultFSType:
                     default: ext4
                     description: 'Default file system type for the Rados Block Device:
@@ -91,7 +105,9 @@ spec:
                     - message: Value is immutable.
                       rule: self == oldSelf || oldSelf == ""
                   pool:
-                    description: Name of the RBD pool.
+                    description: |-
+                      Name of the RBD pool where RBD images are created. Stores image metadata, as well as image data when `rbd.dataPool`
+                      is not set. Immutable.
                     type: string
                     x-kubernetes-validations:
                     - message: Value is immutable.
@@ -139,12 +155,20 @@ spec:
             - message: Field 'rbd' is forbidden for 'CephFS' type.
               rule: self.type != "CephFS" || !has(self.rbd) || !has(self.rbd.pool)
                 || self.rbd.pool == ""
+            - message: Field 'rbd.dataPool' is forbidden for 'CephFS' type.
+              rule: self.type != "CephFS" || !has(self.rbd) || !has(self.rbd.dataPool)
             - message: Field 'rbd.pool' is required for 'RBD' type.
               rule: self.type != "RBD" || (has(self.rbd) && has(self.rbd.pool) &&
                 self.rbd.pool != "")
             - message: Field 'cephFS' is forbidden for 'RBD' type.
               rule: self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.fsName)
                 || self.cephFS.fsName == ""
+            - message: Field 'cephFS.dataPool' is forbidden for 'RBD' type.
+              rule: self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.dataPool)
+            - fieldPath: .rbd.dataPool
+              message: Field 'rbd.dataPool' must differ from 'rbd.pool'.
+              rule: '!has(self.rbd) || !has(self.rbd.dataPool) || !has(self.rbd.pool)
+                || self.rbd.dataPool != self.rbd.pool'
             - message: Field 'storageConnectionName' is required.
               rule: has(self.storageConnectionName) || has(self.clusterConnectionName)
             - message: Set the connection either in 'storageConnectionName' or in
@@ -157,6 +181,16 @@ spec:
                 "")) == (has(oldSelf.storageConnectionName) ? oldSelf.storageConnectionName
                 : (has(oldSelf.clusterConnectionName) ? oldSelf.clusterConnectionName
                 : ""))'
+            - fieldPath: .rbd.dataPool
+              message: Value is immutable.
+              rule: '((has(self.rbd) && has(self.rbd.dataPool)) ? self.rbd.dataPool
+                : "") == ((has(oldSelf.rbd) && has(oldSelf.rbd.dataPool)) ? oldSelf.rbd.dataPool
+                : "")'
+            - fieldPath: .cephFS.dataPool
+              message: Value is immutable.
+              rule: '((has(self.cephFS) && has(self.cephFS.dataPool)) ? self.cephFS.dataPool
+                : "") == ((has(oldSelf.cephFS) && has(oldSelf.cephFS.dataPool)) ?
+                oldSelf.cephFS.dataPool : "")'
           status:
             description: Displays current information about the Storage Class.
             properties:
@@ -374,6 +408,13 @@ spec:
               cephFS:
                 description: CephFS specific parameters.
                 properties:
+                  dataPool:
+                    description: |-
+                      Optional data pool attached to the CephFS file system, such as an erasure-coded pool. When omitted, the default
+                      data pool of the file system is used. Immutable.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
                   fsName:
                     description: Name of the CephFS file system.
                     type: string
@@ -381,6 +422,13 @@ spec:
                     - message: Value is immutable.
                       rule: self == oldSelf || oldSelf == ""
                 type: object
+              dataPool:
+                description: |-
+                  Optional pool for RBD image data, such as an erasure-coded pool. Images and their metadata stay in `pool`.
+                  When omitted, both image data and metadata are stored in `pool`. Allowed for the `RBD` type only. Immutable.
+                maxLength: 253
+                minLength: 1
+                type: string
               fsType:
                 description: |-
                   File system the volumes of an `RBD` class are formatted with: `ext4` or `xfs`, `ext4` when not set. Not allowed
@@ -391,8 +439,9 @@ spec:
                 - ""
                 type: string
               pool:
-                description: Name of the RBD pool. Required for the `RBD` type and
-                  not allowed for the `CephFS` type. Immutable.
+                description: |-
+                  Name of the RBD pool where RBD images are created. Stores image metadata, as well as image data when `dataPool`
+                  is not set. Required for the `RBD` type and not allowed for the `CephFS` type. Immutable.
                 type: string
                 x-kubernetes-validations:
                 - message: Value is immutable.
@@ -435,6 +484,8 @@ spec:
                 && self.cephFS.fsName != "")
             - message: Field 'pool' is forbidden for 'CephFS' type.
               rule: self.type != "CephFS" || !has(self.pool)
+            - message: Field 'dataPool' is forbidden for 'CephFS' type.
+              rule: self.type != "CephFS" || !has(self.dataPool)
             - message: Field 'fsType' is forbidden for 'CephFS' type.
               rule: self.type != "CephFS" || !has(self.fsType)
             - message: Field 'pool' is required for 'RBD' type.
@@ -442,6 +493,11 @@ spec:
             - message: Field 'cephFS' is forbidden for 'RBD' type.
               rule: self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.fsName)
                 || self.cephFS.fsName == ""
+            - message: Field 'cephFS.dataPool' is forbidden for 'RBD' type.
+              rule: self.type != "RBD" || !has(self.cephFS) || !has(self.cephFS.dataPool)
+            - fieldPath: .dataPool
+              message: Field 'dataPool' must differ from 'pool'.
+              rule: '!has(self.dataPool) || !has(self.pool) || self.dataPool != self.pool'
             - message: Field 'storageConnectionName' is required.
               rule: has(self.storageConnectionName)
             - message: 'The connection is immutable: ''storageConnectionName'' must
@@ -453,6 +509,15 @@ spec:
               message: Value is immutable.
               rule: '!has(oldSelf.fsType) || oldSelf.fsType == "" || (has(self.fsType)
                 ? self.fsType : "ext4") == oldSelf.fsType'
+            - fieldPath: .dataPool
+              message: Value is immutable.
+              rule: '(has(self.dataPool) ? self.dataPool : "") == (has(oldSelf.dataPool)
+                ? oldSelf.dataPool : "")'
+            - fieldPath: .cephFS.dataPool
+              message: Value is immutable.
+              rule: '((has(self.cephFS) && has(self.cephFS.dataPool)) ? self.cephFS.dataPool
+                : "") == ((has(oldSelf.cephFS) && has(oldSelf.cephFS.dataPool)) ?
+                oldSelf.cephFS.dataPool : "")'
           status:
             description: Displays current information about the Storage Class.
             properties:

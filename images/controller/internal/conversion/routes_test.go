@@ -54,6 +54,34 @@ func TestStorageClassSpec(t *testing.T) {
 			annotations: map[string]string{legacyConnection: `{"clusterConnectionName":"ec"}`},
 		},
 		{
+			name:    "RBD dataPool, canonical connection",
+			old:     `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","rbd":{"pool":"p","dataPool":"ec-data","defaultFSType":"xfs"}}`,
+			current: `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","pool":"p","dataPool":"ec-data","fsType":"xfs"}`,
+		},
+		{
+			name:        "RBD dataPool, legacy connection",
+			old:         `{"type":"RBD","reclaimPolicy":"Delete","clusterConnectionName":"ec","rbd":{"pool":"p","dataPool":"ec-data","defaultFSType":"ext4"}}`,
+			current:     `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ec","pool":"p","dataPool":"ec-data","fsType":"ext4"}`,
+			annotations: map[string]string{legacyConnection: `{"clusterConnectionName":"ec"}`},
+		},
+		{
+			name:    "RBD dataPool without the defaulted file system",
+			old:     `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","rbd":{"pool":"p","dataPool":"ec-data"}}`,
+			stored:  `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","rbd":{"pool":"p","dataPool":"ec-data","defaultFSType":"ext4"}}`,
+			current: `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","pool":"p","dataPool":"ec-data","fsType":"ext4"}`,
+		},
+		{
+			name:    "CephFS with a dataPool",
+			old:     `{"type":"CephFS","reclaimPolicy":"Delete","storageConnectionName":"ceph","cephFS":{"fsName":"fs","dataPool":"fs-data"}}`,
+			current: `{"type":"CephFS","reclaimPolicy":"Delete","storageConnectionName":"ceph","cephFS":{"fsName":"fs","dataPool":"fs-data"}}`,
+		},
+		{
+			name:        "CephFS with an RBD dataPool under relaxed validation",
+			old:         `{"type":"CephFS","reclaimPolicy":"Delete","storageConnectionName":"ceph","cephFS":{"fsName":"fs"},"rbd":{"defaultFSType":"xfs","dataPool":"ec-data"}}`,
+			current:     `{"type":"CephFS","reclaimPolicy":"Delete","storageConnectionName":"ceph","cephFS":{"fsName":"fs"}}`,
+			annotations: map[string]string{legacyRBD: `{"defaultFSType":"xfs","dataPool":"ec-data"}`},
+		},
+		{
 			name:        "CephFS, sds-elastic",
 			old:         `{"type":"CephFS","reclaimPolicy":"Delete","clusterConnectionName":"ec","cephFS":{"fsName":"fs"}}`,
 			current:     `{"type":"CephFS","reclaimPolicy":"Delete","storageConnectionName":"ec","cephFS":{"fsName":"fs"}}`,
@@ -156,8 +184,21 @@ func TestStorageClassSpec(t *testing.T) {
 }
 
 func TestStorageClassCreatedInV1alpha2(t *testing.T) {
-	down := convert(t, `{"apiVersion":"storage.deckhouse.io/v1alpha2","kind":"CephStorageClass","metadata":{"name":"class"},"spec":{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","pool":"p"}}`, "v1alpha1")
-	requireSame(t, "v1alpha1", parse(t, `{"apiVersion":"storage.deckhouse.io/v1alpha1","kind":"CephStorageClass","metadata":{"name":"class"},"spec":{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","rbd":{"pool":"p","defaultFSType":"ext4"}}}`), down)
+	for _, tt := range []struct{ name, current, stored string }{
+		{"RBD", `"type":"RBD","pool":"p"`, `"type":"RBD","rbd":{"pool":"p","defaultFSType":"ext4"}`},
+		{"RBD dataPool with fsType", `"type":"RBD","pool":"p","dataPool":"data","fsType":"xfs"`, `"type":"RBD","rbd":{"pool":"p","dataPool":"data","defaultFSType":"xfs"}`},
+		{"RBD dataPool without fsType", `"type":"RBD","pool":"p","dataPool":"data"`, `"type":"RBD","rbd":{"pool":"p","dataPool":"data","defaultFSType":"ext4"}`},
+		// Exercise the conversion route alone, before schema validation.
+		{"RBD dataPool only", `"type":"RBD","dataPool":"data"`, `"type":"RBD","rbd":{"dataPool":"data","defaultFSType":"ext4"}`},
+		{"CephFS dataPool", `"type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}`, `"type":"CephFS","cephFS":{"fsName":"fs","dataPool":"data"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const prefix = `{"reclaimPolicy":"Delete","storageConnectionName":"ceph",`
+			current := object(t, newVersion, classes, "class", prefix+tt.current+"}")
+			want := object(t, oldVersion, classes, "class", prefix+tt.stored+"}")
+			requireSame(t, "v1alpha1", want, convert(t, encode(t, current), oldVersion))
+		})
+	}
 }
 
 // The admission policy keeps such annotations out. Without it they must neither
@@ -172,6 +213,23 @@ func TestForeignLegacyAnnotationsDoNotWin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			down := convert(t, `{"apiVersion":"storage.deckhouse.io/v1alpha2","kind":"CephStorageClass","metadata":{"name":"class","annotations":`+annotations+`},"spec":{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","pool":"p","fsType":"ext4"},"status":{}}`, "v1alpha1")
 			requireSame(t, "v1alpha1", parse(t, `{"apiVersion":"storage.deckhouse.io/v1alpha1","kind":"CephStorageClass","metadata":{"name":"class"},"spec":{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","rbd":{"pool":"p","defaultFSType":"ext4"}},"status":{}}`), down)
+		})
+	}
+
+	for _, pool := range []string{"", "data"} {
+		t.Run("forged dataPool over "+pool, func(t *testing.T) {
+			current := object(t, newVersion, classes, "class", `{"type":"RBD","reclaimPolicy":"Delete","storageConnectionName":"ceph","pool":"p"}`)
+			current.SetAnnotations(map[string]string{legacyRBD: `{"dataPool":"forged"}`})
+			if pool != "" {
+				if err := unstructured.SetNestedField(current.Object, pool, "spec", "dataPool"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			down := convert(t, encode(t, current), oldVersion)
+			got, found, err := unstructured.NestedString(down.Object, "spec", "rbd", "dataPool")
+			if err != nil || found != (pool != "") || got != pool {
+				t.Fatalf("rbd.dataPool = %q, present = %t, error = %v, want %q", got, found, err, pool)
+			}
 		})
 	}
 

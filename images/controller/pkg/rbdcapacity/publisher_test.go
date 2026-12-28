@@ -105,6 +105,12 @@ func pv(name, driver, clusterID, pool string, size int64) *corev1.PersistentVolu
 	}
 }
 
+func pvWithDataPool(name, driver, clusterID, pool, dataPool string, size int64) *corev1.PersistentVolume {
+	v := pv(name, driver, clusterID, pool, size)
+	v.Spec.CSI.VolumeAttributes["dataPool"] = dataPool
+	return v
+}
+
 func handle(clusterID string, poolID int64) string {
 	return fmt.Sprintf("0001-%04x-%s-%016x-%s", len(clusterID), clusterID, poolID, "a1b2c3d4-0000-1111-2222-333344445555")
 }
@@ -119,6 +125,12 @@ func content(name, driver, snapshotHandle string, restoreSize int64) *snapshotv1
 		},
 		Status: &snapshotv1.VolumeSnapshotContentStatus{SnapshotHandle: &snapshotHandle, RestoreSize: &restoreSize},
 	}
+}
+
+func contentFromVolume(name, driver, snapshotHandle, volumeHandle string, restoreSize int64) *snapshotv1.VolumeSnapshotContent {
+	c := content(name, driver, snapshotHandle, restoreSize)
+	c.Spec.Source.VolumeHandle = &volumeHandle
+	return c
 }
 
 func connection(name string) *v1alpha1.CephClusterConnection {
@@ -143,6 +155,12 @@ func rbdClass(name, conn, pool string) *v1alpha1.CephStorageClass {
 			RBD:                   &v1alpha1.CephStorageClassRBD{Pool: pool},
 		},
 	}
+}
+
+func rbdClassWithDataPool(name, conn, pool, dataPool string) *v1alpha1.CephStorageClass {
+	class := rbdClass(name, conn, pool)
+	class.Spec.RBD.DataPool = dataPool
+	return class
 }
 
 func cephFSClass(name, conn string) *v1alpha1.CephStorageClass {
@@ -705,5 +723,58 @@ func TestTrashThatCouldNotBeMeasuredDoesNotFailTheRead(t *testing.T) {
 	sameCapacity(t, want, capacityOf(t, p, "rbd"))
 	if diff := cmp.Diff(map[string]bool{"ceph": true}, p.Reads()); diff != "" {
 		t.Errorf("reads (-want +got):\n%s", diff)
+	}
+}
+
+func TestRBDClassWithDataPoolIsSkipped(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	reader := &fakeReader{stats: map[string]map[string]*PoolStats{
+		"user-ceph": {"rbd-meta": {Stored: 6 * gi, MaxAvail: 90 * gi}},
+	}}
+	p := newPublisher(t, reader,
+		connection("ceph"),
+		rbdClassWithDataPool("rbd-ec", "ceph", "rbd-meta", "rbd-ec-data"),
+	)
+
+	syncAt(t, p, now)
+
+	sameCapacity(t, nil, capacityOf(t, p, "rbd-ec"))
+	if len(reader.calls) != 0 {
+		t.Errorf("ReadPools called %d times; want 0", len(reader.calls))
+	}
+	if len(p.Reads()) != 0 {
+		t.Errorf("reads = %v; want empty", p.Reads())
+	}
+}
+
+func TestRBDClassWithDataPoolSharingPoolWithRegularClassIsSkipped(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	reader := &fakeReader{stats: map[string]map[string]*PoolStats{
+		"user-ceph": {
+			"rbd":  {ID: 2, Stored: 6 * gi, MaxAvail: 90 * gi},
+			"fast": {ID: 3, Stored: 2 * gi, MaxAvail: 18 * gi},
+		},
+	}}
+	p := newPublisher(t, reader,
+		connection("ceph"),
+		rbdClass("rbd-regular", "ceph", "rbd"),
+		rbdClass("fast-regular", "ceph", "fast"),
+		rbdClassWithDataPool("rbd-ec", "ceph", "rbd", "rbd-ec-data"),
+		rbdClassWithDataPool("rbd-to-fast", "ceph", "rbd", "fast"),
+		pv("regular-vol", rbdwatch.Driver, "fsid-ceph", "rbd", 10*gi),
+		pvWithDataPool("ec-vol", rbdwatch.Driver, "fsid-ceph", "rbd", "rbd-ec-data", 50*gi),
+		contentFromVolume("ec-snap", rbdwatch.Driver, handle("fsid-ceph", 2), "ec-vol", 50*gi),
+		pvWithDataPool("fast-data-vol", rbdwatch.Driver, "fsid-ceph", "rbd", "fast", 20*gi),
+		contentFromVolume("fast-data-snap", rbdwatch.Driver, handle("fsid-ceph", 2), "fast-data-vol", 20*gi),
+	)
+
+	syncAt(t, p, now)
+
+	sameCapacity(t, measured(capacity("rbd", 6*gi, 90*gi, now), 10*gi, nil), capacityOf(t, p, "rbd-regular"))
+	sameCapacity(t, measured(capacity("fast", 2*gi, 18*gi, now), 40*gi, nil), capacityOf(t, p, "fast-regular"))
+	sameCapacity(t, nil, capacityOf(t, p, "rbd-ec"))
+	sameCapacity(t, nil, capacityOf(t, p, "rbd-to-fast"))
+	if diff := cmp.Diff([][]string{{"fast", "rbd"}}, reader.pools); diff != "" {
+		t.Errorf("pools read (-want +got):\n%s", diff)
 	}
 }

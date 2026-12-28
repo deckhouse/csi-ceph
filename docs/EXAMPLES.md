@@ -50,6 +50,22 @@ spec:
   fsType: ext4
 ```
 
+Example of an RBD StorageClass with a separate data pool (for example, an erasure-coded pool; metadata stays in `pool` and image data is stored in `dataPool`):
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha2
+kind: CephStorageClass
+metadata:
+  name: ceph-rbd-ec-sc
+spec:
+  storageConnectionName: ceph-cluster-1
+  reclaimPolicy: Delete
+  type: RBD
+  pool: ceph-rbd-meta
+  dataPool: ceph-rbd-ec-data
+  fsType: ext4
+```
+
 ### CephFS
 
 Example of a StorageClass configuration for CephFS (Ceph File System) volumes:
@@ -65,6 +81,22 @@ spec:
   type: CephFS
   cephFS:
     fsName: cephfs
+```
+
+Example of a CephFS StorageClass targeting a specific CephFS data pool:
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha2
+kind: CephStorageClass
+metadata:
+  name: ceph-fs-ec-sc
+spec:
+  storageConnectionName: ceph-cluster-1
+  reclaimPolicy: Delete
+  type: CephFS
+  cephFS:
+    fsName: cephfs
+    dataPool: cephfs-ec-data
 ```
 
 To verify the creation of the object, use the following command (`READY` should be `True`):

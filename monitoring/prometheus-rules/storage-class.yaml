@@ -107,16 +107,24 @@
         plk_grouped_by__csi_ceph_storage_class_health: "D8CsiCephStorageClassProblem,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
         summary: There are possible cephfs-pool parameter misconfiguration for storage classes
         description: |
-          During the migration from the ceph-csi module to csi-ceph, the cephfs-pool parameter was removed (its previous value was cephfs_data).
+          During the migration from the ceph-csi module to csi-ceph, the cephfs-pool parameter was removed, so new volumes of the migrated class are created in the default CephFS data pool.
 
-          Currently, specifying this parameter is not allowed in the module.
+          Specifying a separate CephFS data pool is supported via the immutable `spec.cephFS.dataPool` field of the `CephStorageClass` resource.
 
-          If it is critical for you to explicitly specify cephfs-pool, please contact technical support.
-          
-          You can inspect StorageClasses with this parameter using the following command:
+          You can inspect affected StorageClasses and check the previous pool name in the `storage.deckhouse.io/cephfs-pool` label value using the following command:
 
-          `kubectl get storageclasses.storage.k8s.io -l storage.deckhouse.io/cephfs-pool`
+          `kubectl get storageclasses.storage.k8s.io -l storage.deckhouse.io/cephfs-pool --show-labels`
 
-          If it't no matter for you, you can remove the label from the StorageClass resources:
-          
-          `kubectl label storageclass --all storage.deckhouse.io/cephfs-pool-`
+          Do not delete or recreate a migrated `CephStorageClass` under the same name while it still has PersistentVolumes or unbound PersistentVolumeClaims: the controller blocks deletion with `InUse`, leaves the `CephStorageClass` in `Terminating`, and deletes its `VolumeSnapshotClass`.
+
+          To use the previous pool for new volumes:
+
+          - If the migrated `CephStorageClass` is in use, create a new `CephStorageClass` under a different name with `spec.cephFS.dataPool` set to the pool name from the label, then remove the label from the migrated `CephStorageClass`:
+
+            `kubectl label cephstorageclass <name> storage.deckhouse.io/cephfs-pool-`
+
+          - Only if the migrated `CephStorageClass` has no PersistentVolumes or PersistentVolumeClaims, you may delete and recreate it under the same name with `spec.cephFS.dataPool` set.
+
+          If it does not matter for you and the default CephFS data pool is acceptable, remove the label from the `CephStorageClass` resources (the controller propagates label changes to the corresponding `StorageClass` resources):
+
+          `kubectl label cephstorageclass --all storage.deckhouse.io/cephfs-pool-`

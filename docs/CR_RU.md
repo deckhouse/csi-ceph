@@ -26,6 +26,7 @@ d8 k -n d8-csi-ceph rollout status deployment/controller
 |---|---|---|
 | CephStorageClass | `spec.storageConnectionName` или `spec.clusterConnectionName` | `spec.storageConnectionName` |
 | CephStorageClass | `spec.rbd.pool` | `spec.pool`, только для типа `RBD` |
+| CephStorageClass | `spec.rbd.dataPool` | `spec.dataPool`, только для типа `RBD` |
 | CephStorageClass | `spec.rbd.defaultFSType` | `spec.fsType`, только для типа `RBD`; если не задано — `ext4` |
 | CephStorageClass | `spec.clusterAuthenticationName` (не используется) | Нет |
 | CephStorageClass, CephClusterConnection | `status.phase`, `status.reason` (устарели) | Нет, используйте условие `Ready` в `status.conditions` |
@@ -39,7 +40,7 @@ d8 k -n d8-csi-ceph rollout status deployment/controller
 В манифесте `CephClusterConnection` достаточно сменить `apiVersion`. Если манифест `CephStorageClass` применяется командой `d8 k apply --server-side`, переведите его в два шага с тем же менеджером полей (field manager):
 
 1. Оставьте `apiVersion: storage.deckhouse.io/v1alpha1`, замените `clusterConnectionName` на `storageConnectionName` с тем же значением и удалите `clusterAuthenticationName`. Для типа `CephFS` удалите также `rbd`, для типа `RBD` оставьте его без изменений. Примените манифест.
-1. Смените `apiVersion` на `storage.deckhouse.io/v1alpha2`, замените `rbd.pool` на `pool`, а `rbd.defaultFSType` на `fsType`, сохранив значения, и примените его снова.
+1. Смените `apiVersion` на `storage.deckhouse.io/v1alpha2`, замените `rbd.pool` на `pool`, `rbd.dataPool` на `dataPool` (если задано), а `rbd.defaultFSType` на `fsType`, сохранив значения, и примените его снова.
 
 Если в манифесте уже задан `storageConnectionName` и удалять нечего, пропустите первый шаг.
 

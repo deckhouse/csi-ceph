@@ -50,6 +50,22 @@ spec:
   fsType: ext4
 ```
 
+Пример класса хранилища RBD с отдельным пулом данных (например, erasure-coded; метаданные хранятся в `pool`, а данные образов — в `dataPool`):
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha2
+kind: CephStorageClass
+metadata:
+  name: ceph-rbd-ec-sc
+spec:
+  storageConnectionName: ceph-cluster-1
+  reclaimPolicy: Delete
+  type: RBD
+  pool: ceph-rbd-meta
+  dataPool: ceph-rbd-ec-data
+  fsType: ext4
+```
+
 ### CephFS
 
 Пример конфигурации класса хранилища для томов CephFS (Ceph File System):
@@ -65,6 +81,22 @@ spec:
   type: CephFS
   cephFS:
     fsName: cephfs
+```
+
+Пример класса хранилища CephFS с явным указанием пула данных CephFS:
+
+```yaml
+apiVersion: storage.deckhouse.io/v1alpha2
+kind: CephStorageClass
+metadata:
+  name: ceph-fs-ec-sc
+spec:
+  storageConnectionName: ceph-cluster-1
+  reclaimPolicy: Delete
+  type: CephFS
+  cephFS:
+    fsName: cephfs
+    dataPool: cephfs-ec-data
 ```
 
 Чтобы проверить создание объекта, выполните следующую команду (`READY` должно быть `True`):

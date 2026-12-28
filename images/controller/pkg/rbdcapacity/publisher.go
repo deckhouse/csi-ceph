@@ -137,7 +137,7 @@ func (p *Publisher) Sync(ctx context.Context) error {
 	byConnection := map[string][]*v1alpha1.CephStorageClass{}
 	for i := range classes.Items {
 		class := &classes.Items[i]
-		if class.DeletionTimestamp != nil || class.Spec.Type != v1alpha1.CephStorageClassTypeRBD || class.Spec.RBD == nil || class.Spec.RBD.Pool == "" {
+		if class.DeletionTimestamp != nil || class.Spec.Type != v1alpha1.CephStorageClassTypeRBD || class.Spec.RBD == nil || class.Spec.RBD.Pool == "" || class.Spec.RBD.DataPool != "" {
 			continue
 		}
 		byConnection[class.Spec.ConnectionName()] = append(byConnection[class.Spec.ConnectionName()], class)
@@ -312,6 +312,7 @@ func allocatedInPools(ctx context.Context, cl client.Reader, clusterID string, s
 		}
 	}
 	allocated := map[string]int64{}
+	pvDataPool := map[string]string{}
 
 	pvs := &corev1.PersistentVolumeList{}
 	if err := cl.List(ctx, pvs); err != nil {
@@ -324,6 +325,12 @@ func allocatedInPools(ctx context.Context, cl client.Reader, clusterID string, s
 			continue
 		}
 		pool := csi.VolumeAttributes["pool"]
+		if dataPool := csi.VolumeAttributes["dataPool"]; dataPool != "" {
+			if csi.VolumeHandle != "" {
+				pvDataPool[csi.VolumeHandle] = dataPool
+			}
+			pool = dataPool
+		}
 		if s, ok := stats[pool]; !ok || s == nil {
 			continue
 		}
@@ -343,6 +350,19 @@ func allocatedInPools(ctx context.Context, cl client.Reader, clusterID string, s
 		id, ok := parseCSIID(*c.Status.SnapshotHandle)
 		if !ok || id.clusterID != clusterID {
 			continue
+		}
+		// A CSI snapshot handle only encodes the metadata pool ID, so when the
+		// source PV is still present and uses a separate dataPool, attribute the
+		// snapshot to that dataPool instead of the metadata pool. If the source
+		// PV has already been deleted, the handle alone does not reveal a
+		// separate dataPool and we fall back to byID[id.poolID].
+		if c.Spec.Source.VolumeHandle != nil {
+			if dataPool, hasDataPool := pvDataPool[*c.Spec.Source.VolumeHandle]; hasDataPool {
+				if s, ok := stats[dataPool]; ok && s != nil {
+					allocated[dataPool] += *c.Status.RestoreSize
+				}
+				continue
+			}
 		}
 		if pool, ok := byID[id.poolID]; ok {
 			allocated[pool] += *c.Status.RestoreSize

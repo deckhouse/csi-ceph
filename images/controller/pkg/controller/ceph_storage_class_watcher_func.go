@@ -133,6 +133,9 @@ func GetStoragecClassParams(cephSC *storagev1alpha1.CephStorageClass, controller
 		params["imageFeatures"] = defaultImageFeatures
 		params["csi.storage.k8s.io/fstype"] = cephSC.Spec.RBD.DefaultFSType
 		params["pool"] = cephSC.Spec.RBD.Pool
+		if cephSC.Spec.RBD.DataPool != "" {
+			params["dataPool"] = cephSC.Spec.RBD.DataPool
+		}
 		// The external-provisioner copies these into the PV, and the
 		// external-attacher then passes that secret to ControllerUnpublish.
 		// Without it ceph-csi falls back to the one secret config.json holds
@@ -169,6 +172,10 @@ func GetStoragecClassParams(cephSC *storagev1alpha1.CephStorageClass, controller
 
 	if cephSC.Spec.Type == storagev1alpha1.CephStorageClassTypeCephFS {
 		params["fsName"] = cephSC.Spec.CephFS.FSName
+		if cephSC.Spec.CephFS.DataPool != "" {
+			// ceph-csi expects the CephFS data pool under the "pool" StorageClass parameter.
+			params["pool"] = cephSC.Spec.CephFS.DataPool
+		}
 		if crcDisabled {
 			// CephFS kernel mount must use msgr1 when messenger CRC is off.
 			params["kernelMountOptions"] = legacyMsgrOption
@@ -231,6 +238,11 @@ func validateCephStorageClassSpec(cephSC *storagev1alpha1.CephStorageClass) (boo
 			if cephSC.Spec.RBD.Pool == "" {
 				validationPassed = false
 				failedMsgBuilder.WriteString("the spec.rbd.pool field is empty; ")
+			}
+
+			if cephSC.Spec.RBD.DataPool != "" && cephSC.Spec.RBD.DataPool == cephSC.Spec.RBD.Pool {
+				validationPassed = false
+				failedMsgBuilder.WriteString("the spec.rbd.dataPool field must differ from spec.rbd.pool; ")
 			}
 		}
 	case storagev1alpha1.CephStorageClassTypeCephFS:
