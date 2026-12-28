@@ -1,0 +1,27 @@
+date: "2026-12-28"
+summary: "`CephStorageClass` can keep volume data in a separate Ceph pool, for example an erasure-coded one."
+
+highlights:
+  - "`CephStorageClass` has a new optional field for the data pool: `dataPool` for the `RBD` type and `cephFS.dataPool` for the `CephFS` type. Volume data can be stored in an erasure-coded pool."
+  - "The new `OSDsReachable` condition and an alert show that the module cannot reach the OSDs of a pool."
+
+new_features:
+  - "`RBD` classes: `dataPool` (`rbd.dataPool` in `v1alpha1`) sets the pool for image data. Images and their metadata stay in `pool`."
+  - "`CephFS` classes: `cephFS.dataPool` selects a data pool attached to the file system. Without it, the default data pool of the file system is used."
+
+improvements:
+  - "`CephClusterConnection` and `RBD` `CephStorageClass` publish the `OSDsReachable` condition. It is `False` when the monitors answer the module but an OSD of the pool does not; before, such a failure was visible only in the controller log. `Ready` does not depend on it."
+  - "The `D8CsiCephOSDsUnreachable` alert fires when the OSDs of a pool have not answered the module for 10 minutes."
+  - "The `D8CsiCephStorageClassPossibleProblemWithCephfsPool` alert explains how to use the previous CephFS data pool after the migration from the ceph-csi module."
+
+upgrade_notes:
+  - "Upgrade from `v0.8.1` or `v0.9.0`. If you are on an earlier version, install `v0.8.1` first and wait until its controller and conversion webhook are ready."
+  - "Existing classes and volumes do not change. The data pool can be set only when a class is created: to use another pool, create a new `CephStorageClass`."
+  - "Before you create a class with a data pool, prepare the pool in Ceph: enable `allow_ec_overwrites` for an erasure-coded pool, give the Ceph user access to both pools for `RBD`, attach the pool to the file system for `CephFS`."
+  - "Earlier versions do not support data pools. Before a rollback, stop creating volumes in classes that use them: after the rollback, new volumes of such classes are created in `pool` or in the default data pool of the file system."
+
+known_issues:
+  - "`status.capacity` is not published for `RBD` classes with `dataPool`, and the `Free on disk` column is empty for them."
+
+docs:
+  - "The FAQ describes the Ceph permissions and the pool preparation for separate data pools, and the examples include classes that use them."
